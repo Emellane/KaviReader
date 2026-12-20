@@ -1,6 +1,6 @@
 <div align="center">
 
-# KavitaAndroid
+# KaviReader
 
 **Native Android client for Kavita manga, comics, and ebook servers**
 
@@ -8,7 +8,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Android](https://img.shields.io/badge/Android-API%2026%2B-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://developer.android.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/Emellane/KavitaAndroid?style=for-the-badge&color=1e293b)](https://github.com/Emellane/KavitaAndroid/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/Emellane/KaviReader?style=for-the-badge&color=1e293b)](https://github.com/Emellane/KaviReader/stargazers)
 
 </div>
 
@@ -39,7 +39,7 @@
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/Emellane/KavitaAndroid.git
+   git clone https://github.com/Emellane/KaviReader.git
    ```
 2. Open the project in **Android Studio**.
 3. Let Gradle sync, then run on an emulator or Android 8.0+ (API 26+) device.
