@@ -2,7 +2,7 @@
 
 # KaviReader
 
-**Modern native Android client for self-hosted [Kavita](https://www.kavitareader.com/) servers — Manga, Comics, PDF & EPUB**
+**Native Android client for self-hosted [Kavita](https://www.kavitareader.com/) servers — Manga, Comics, PDF & EPUB**
 
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
@@ -15,95 +15,140 @@
 
 ---
 
+## Table of Contents
+
+- [Overview](#overview)
+- [Features](#features)
+- [Architecture & Navigation](#architecture--navigation)
+- [Tech Stack & Dependencies](#tech-stack--dependencies)
+- [Project Structure](#project-structure)
+- [Android Permissions](#android-permissions)
+- [Installation & Build](#installation--build)
+- [Status & Missing Information](#status--missing-information)
+- [Contributing & License](#contributing--license)
+
+---
+
 ## Overview
 
-**KaviReader** is a fast, native Android client built from the ground up with **Jetpack Compose** and **Material 3** for self-hosted **Kavita** media servers. Designed with modern Android architecture (**Navigation 3**, **Coroutines**, **OkHttp**, **Coil**, and **DataStore**), it provides seamless browsing, multi-format reading, and offline library access without web wrappers.
+**KaviReader** is a native Android client built with **Jetpack Compose** and **Material 3** for self-hosted **Kavita** digital libraries. Using **AndroidX Navigation 3**, **OkHttp**, **Coil**, **Coroutines**, and **DataStore**, it delivers fast library browsing, multi-format reading (Manga/Comics, PDF, EPUB), and offline chapter downloads.
 
 ---
 
-## Key Features
+## Features
 
-- **Home & Library Discovery** — Browse recently added titles, continue reading progress, and explore individual Kavita libraries (`HomeScreen`, `LibraryScreen`).
-- **Series, Collections & Reading Lists** — Navigate series metadata, volumes, chapters, curated collections, and reading lists (`SeriesDetailScreen`, `CollectionsScreens`).
-- **Multi-Format Built-In Reader** (`ReaderScreen`) — Native reading support tailored to each format:
-  - **Manga & Comics:** Smooth `HorizontalPager` and vertical reading with pinch-to-zoom and pan gestures.
-  - **PDF:** Native Android `PdfRenderer` integration.
-  - **EPUB / Books:** Integrated `WebView` reader with adaptive controls.
-- **Offline Downloads** — Download chapters and volumes locally for offline reading anywhere (`DownloadsScreen`).
-- **Self-Hosted Authentication & Preferences** — Connect to any HTTP/HTTPS Kavita server and persist preferences with AndroidX DataStore (`LoginScreen`, `SettingsScreen`).
+### Core Capabilities
+- **Home & Library Browsing** — Continue reading, recently added items, and per-library browsing (`HomeScreen`, `LibraryScreen`).
+- **Series, Collections & Reading Lists** — View series metadata, volumes, chapters, collections, and reading lists (`SeriesDetailScreen`, `CollectionsScreens`).
+- **Multi-Format Reader (`ReaderScreen`)**:
+  - **Manga & Comics:** `HorizontalPager` and vertical scrolling with pinch-to-zoom and pan gestures.
+  - **PDF:** Native `android.graphics.pdf.PdfRenderer`.
+  - **EPUB / Books:** Integrated `WebView` reader.
+- **Offline Downloads** — Save chapters locally for offline reading (`DownloadsScreen`).
+- **Server Auth & Settings** — Self-hosted Kavita server login and preference persistence via DataStore (`LoginScreen`, `SettingsScreen`).
 
 ---
 
-## Tech Stack & Libraries
+## Architecture & Navigation
+
+```mermaid
+flowchart TD
+    Main["MainActivity.kt"] --> Nav["Navigation.kt (Navigation 3 Backstack)"]
+    Nav --> Login["LoginRoute -> LoginScreen"]
+    Nav --> Home["HomeRoute -> HomeScreen"]
+    Nav --> Library["LibraryRoute -> LibraryScreen"]
+    Nav --> Collections["CollectionDetailRoute / ReadingListDetailRoute"]
+    Nav --> Series["SeriesDetailRoute -> SeriesDetailScreen"]
+    Nav --> Reader["ReaderRoute -> ReaderScreen (Image / PDF / EPUB)"]
+    Nav --> Settings["SettingsRoute -> SettingsScreen"]
+```
+
+---
+
+## Tech Stack & Dependencies
+
+Verified in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 
 | Category | Technology / Version |
 | :--- | :--- |
-| **Language** | Kotlin `2.3.20` (JVM 17) |
-| **UI & Design** | Jetpack Compose (`BOM 2026.03.01`), Material 3, Material Icons Extended |
-| **Navigation** | AndroidX Navigation 3 (`1.0.1`) + `lifecycle-viewmodel-navigation3` (`2.10.0`) |
+| **Language** | Kotlin `2.3.20` (JVM `17`) |
+| **UI** | Jetpack Compose (`BOM 2026.03.01`), Material 3, Material Icons Extended |
+| **Navigation** | AndroidX Navigation 3 (`1.0.1`), `lifecycle-viewmodel-navigation3` (`2.10.0`) |
 | **Networking** | OkHttp `4.12.0` |
 | **Serialization** | `kotlinx-serialization-json` `1.8.1` |
 | **Image Loading** | Coil Compose `2.7.0` |
 | **Persistence** | AndroidX DataStore Preferences `1.1.4` |
-| **Async / Concurrency** | Kotlinx Coroutines `1.10.2` |
-| **Build System** | Android Gradle Plugin `9.0.1` (Kotlin DSL), `minSdk 26`, `compileSdk 36` |
+| **Concurrency** | Kotlinx Coroutines `1.10.2` |
+| **Build & SDK** | AGP `9.0.1`, `minSdk 26`, `targetSdk 36`, `compileSdk 36`, R8 minification enabled for release |
 
 ---
 
 ## Project Structure
 
 ```text
-app/src/main/kotlin/com/kavita/android/
-├── MainActivity.kt               # Single-activity entry point
-├── Navigation.kt                 # Navigation 3 backstack & route host
-├── NavigationKeys.kt             # Type-safe @Serializable NavKey routes
-└── ui/
-    ├── collections/              # Collections & Reading Lists screens
-    ├── components/               # Reusable UI components (SeriesCard)
-    ├── downloads/                # Offline downloads manager
-    ├── home/                     # Home feed & continue reading
-    ├── library/                  # Library browser
-    ├── login/                    # Server URL & authentication
-    ├── reader/                   # Multi-format reader (Manga, PDF, EPUB)
-    ├── series/                   # Series, volumes & chapters details
-    ├── settings/                 # App & reader preferences
-    └── theme/                    # Material 3 Color, Theme & Typography
+├── .github/workflows/android-build.yml  # CI debug APK workflow
+├── gradle/libs.versions.toml            # Version catalog
+├── settings.gradle.kts                  # rootProject.name = "KaviReader"
+└── app/src/main/
+    ├── AndroidManifest.xml              # App permissions & launcher activity
+    ├── res/values/strings.xml           # App name ("KaviReader")
+    └── kotlin/com/kavita/android/
+        ├── MainActivity.kt              # Entry point
+        ├── Navigation.kt                # Navigation 3 host
+        ├── NavigationKeys.kt            # @Serializable NavKey routes
+        └── ui/
+            ├── collections/             # CollectionsScreens.kt
+            ├── components/              # SeriesCard.kt
+            ├── downloads/               # DownloadsScreen.kt
+            ├── home/                    # HomeScreen.kt
+            ├── library/                 # LibraryScreen.kt
+            ├── login/                   # LoginScreen.kt
+            ├── reader/                  # ReaderScreen.kt
+            ├── series/                  # SeriesDetailScreen.kt
+            ├── settings/                # SettingsScreen.kt
+            └── theme/                   # Color.kt, Theme.kt, Type.kt
 ```
 
 ---
 
-## Quick Start
+## Android Permissions
+
+Declared in `app/src/main/AndroidManifest.xml`:
+
+| Permission | Purpose |
+| :--- | :--- |
+| `android.permission.INTERNET` | Connect to self-hosted Kavita servers and fetch covers/pages |
+| `android.permission.ACCESS_NETWORK_STATE` | Detect network connectivity for online/offline behavior |
+
+---
+
+## Installation & Build
 
 ### Prerequisites
+- **Android Studio** (JDK 17)
+- **Android 8.0 (API 26)+** device or emulator
+- A running **Kavita** server
 
-- **Android Studio** (Meerkat / Narwhal or newer)
-- **JDK 17**
-- **Android Device or Emulator** running **Android 8.0 (API 26)** or higher
-- A running self-hosted **Kavita** server
+### Build Commands
 
-### Build & Run
+```bash
+git clone https://github.com/Emellane/KaviReader.git
+cd KaviReader
+./gradlew assembleDebug
+```
 
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/Emellane/KaviReader.git
-   cd KaviReader
-   ```
-2. **Open in Android Studio** and let Gradle sync (`libs.versions.toml` version catalog).
-3. **Run via CLI (optional)**
-   ```bash
-   ./gradlew assembleDebug
-   ```
-4. Launch the app, enter your **Kavita server URL** and credentials, and start reading.
+> Release builds (`assembleRelease`) use R8 (`isMinifyEnabled = true`, `isShrinkResources = true`) and currently point to the debug signing config in `app/build.gradle.kts`.
 
 ---
 
-## Contributing
+## Status & Missing Information
 
-Contributions, bug reports, and feature requests are welcome!
-See [CONTRIBUTING.md](CONTRIBUTING.md) and check the [good first issues](https://github.com/Emellane/KaviReader/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) to get started.
+- **Screenshots:** No Android device/emulator screenshots are included yet.
+- **Automated Tests:** No unit or instrumentation test files are currently present in `app/src/test` or `app/src/androidTest`.
 
 ---
 
-## License
+## Contributing & License
 
-Distributed under the **MIT License**. See [LICENSE](LICENSE) for details.
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and [good first issues](https://github.com/Emellane/KaviReader/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+Licensed under the **MIT License** — see [LICENSE](LICENSE).
