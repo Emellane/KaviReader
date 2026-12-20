@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CollectionsBookmark
@@ -68,6 +69,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import com.kavita.android.R
 import com.kavita.android.data.KavitaAppContainer
+import com.kavita.android.data.model.BookmarkDto
 import com.kavita.android.data.model.CollectionDto
 import com.kavita.android.data.model.LibraryDto
 import com.kavita.android.data.model.ReadingListDto
@@ -103,6 +105,7 @@ fun HomeScreen(
     var allSeries by remember { mutableStateOf<List<SeriesDto>>(emptyList()) }
     var collections by remember { mutableStateOf<List<CollectionDto>>(emptyList()) }
     var readingLists by remember { mutableStateOf<List<ReadingListDto>>(emptyList()) }
+    var bookmarks by remember { mutableStateOf<List<BookmarkDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -126,6 +129,7 @@ fun HomeScreen(
                     val allDeferred = async { container.apiClient.getAllSeries(pageSize = 300) }
                     val colDeferred = async { container.apiClient.getCollections() }
                     val rlDeferred = async { container.apiClient.getReadingLists() }
+                    val bmDeferred = async { container.apiClient.getAllBookmarks() }
 
                     syncDeferred.await()
                     libraries = libsDeferred.await()
@@ -135,6 +139,7 @@ fun HomeScreen(
                     allSeries = allDeferred.await()
                     collections = colDeferred.await()
                     readingLists = rlDeferred.await()
+                    bookmarks = bmDeferred.await()
                 }
             }.onFailure { err ->
                 errorMessage = err.message ?: "Serveur Kavita injoignable. Utilisez l'onglet Hors-ligne pour vos téléchargements."
@@ -517,7 +522,54 @@ fun HomeScreen(
                                 }
                             }
 
-                            if (wantToRead.isEmpty() && collections.isEmpty() && readingLists.isEmpty()) {
+                            if (bookmarks.isNotEmpty()) {
+                                item { SectionHeader("Marque-pages (${bookmarks.size})") }
+                                items(bookmarks, key = { "bm_${it.id}_${it.chapterId}_${it.page}" }) { bm ->
+                                    val seriesTitle = bm.seriesName
+                                        ?: allSeries.firstOrNull { it.id == bm.seriesId }?.name
+                                        ?: "Série #${bm.seriesId}"
+                                    val seriesFmt = allSeries.firstOrNull { it.id == bm.seriesId }?.format ?: 1
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp)
+                                            .clickable {
+                                                onOpenReader(bm.chapterId, bm.seriesId, bm.volumeId, seriesFmt)
+                                            },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Bookmark,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = seriesTitle,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Page ${bm.page + 1}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Icon(Icons.Filled.ChevronRight, contentDescription = null)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (wantToRead.isEmpty() && collections.isEmpty() && readingLists.isEmpty() && bookmarks.isEmpty()) {
                                 item {
                                     Box(
                                         modifier = Modifier.fillMaxWidth().padding(32.dp),

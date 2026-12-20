@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -399,12 +400,16 @@ private fun ImageComicReaderView(
     var brightness by remember { mutableFloatStateOf(-1f) }
     var nightFilterAlpha by remember(session.nightFilterAlpha) { mutableFloatStateOf(session.nightFilterAlpha) }
     var bookmarkedPages by remember(chapterId) { mutableStateOf<Set<Int>>(emptySet()) }
+    var pageAspectRatios by remember(chapterId) { mutableStateOf<Map<Int, Float>>(emptyMap()) }
     var autoScrollEnabled by remember { mutableStateOf(false) }
     var autoScrollSpeed by remember { mutableIntStateOf(1) } // 1, 2, 3
     var currentPage by remember { mutableIntStateOf(initialPage.coerceIn(0, totalPages - 1)) }
 
     LaunchedEffect(chapterId) {
         bookmarkedPages = container.apiClient.getChapterBookmarks(chapterId).map { it.page }.toSet()
+        pageAspectRatios = container.apiClient.getFileDimensions(chapterId)
+            .filter { it.width > 0 && it.height > 0 }
+            .associate { it.pageNumber to (it.width.toFloat() / it.height.toFloat()).coerceIn(0.3f, 3.0f) }
     }
 
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -636,14 +641,18 @@ private fun ImageComicReaderView(
                                 .crossfade(false)
                                 .build()
                         }
+                        val ratio = pageAspectRatios[page]
+                        val sizeModifier = if (ratio != null) {
+                            Modifier.fillMaxWidth().aspectRatio(ratio)
+                        } else {
+                            Modifier.fillMaxWidth().defaultMinSize(minHeight = 520.dp)
+                        }
                         AsyncImage(
                             model = req,
                             imageLoader = container.imageLoader,
                             contentDescription = "Page ${page + 1}",
                             contentScale = ContentScale.FillWidth,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 520.dp)
+                            modifier = sizeModifier
                         )
                     }
                 }
