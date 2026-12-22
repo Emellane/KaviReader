@@ -4,6 +4,7 @@ import android.content.Context
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.kavita.android.data.api.AppUpdateChecker
 import com.kavita.android.data.api.KavitaApiClient
 import com.kavita.android.data.local.OfflineDownloadManager
 import com.kavita.android.data.local.SessionStore
@@ -64,6 +65,8 @@ class KavitaAppContainer(context: Context) {
         .build()
 
     val apiClient: KavitaApiClient = KavitaApiClient(httpClient, sessionStore)
+
+    val updateChecker: AppUpdateChecker = AppUpdateChecker(httpClient)
 
     val downloadManager: OfflineDownloadManager = OfflineDownloadManager(appContext, apiClient)
 

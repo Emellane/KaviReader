@@ -1,5 +1,7 @@
 package com.kavita.android.ui.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,16 +10,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -40,9 +46,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.kavita.android.BuildConfig
 import com.kavita.android.data.KavitaAppContainer
+import com.kavita.android.data.api.UpdateCheckResult
 import com.kavita.android.data.local.SessionState
 import com.kavita.android.data.model.AppThemeMode
 import com.kavita.android.data.model.EpubTheme
@@ -57,11 +66,14 @@ fun SettingsScreen(
     onLoggedOut: () -> Unit
 ) {
     val session by container.sessionStore.sessionFlow.collectAsState(initial = SessionState())
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var localUrlInput by remember { mutableStateOf("") }
     var remoteUrlInput by remember { mutableStateOf("") }
     var savedBanner by remember { mutableStateOf(false) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
 
     LaunchedEffect(session.serverUrl, session.remoteServerUrl) {
         if (localUrlInput.isBlank() && session.serverUrl.isNotBlank()) localUrlInput = session.serverUrl
@@ -233,6 +245,90 @@ fun SettingsScreen(
                         },
                         valueRange = 12f..30f
                     )
+                }
+            }
+
+            // App Update Checker (GitHub Releases: Emellane/KaviReader)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Mise à jour de KaviReader", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Version installée : v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                isCheckingUpdate = true
+                                updateResult = container.updateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+                                isCheckingUpdate = false
+                            }
+                        },
+                        enabled = !isCheckingUpdate,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Vérification sur GitHub...")
+                        } else {
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Vérifier les mises à jour")
+                        }
+                    }
+
+                    when (val res = updateResult) {
+                        is UpdateCheckResult.UpToDate -> {
+                            Text(
+                                text = "Votre application est à jour (v${res.currentVersion}) ✓",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        is UpdateCheckResult.UpdateAvailable -> {
+                            Text(
+                                text = "Nouvelle version disponible : ${res.latestVersion}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (res.releaseNotes.isNotBlank()) {
+                                Text(
+                                    text = res.releaseNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    val url = res.apkDownloadUrl ?: res.releasePageUrl
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Télécharger ${res.latestVersion} (APK)", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        is UpdateCheckResult.Error -> {
+                            Text(
+                                text = res.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        null -> {}
+                    }
                 }
             }
 

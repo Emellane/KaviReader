@@ -287,6 +287,22 @@ data class FileDimensionDto(
     val pageNumber: Int = 0
 )
 
+@Serializable
+data class GitHubAssetDto(
+    val name: String = "",
+    val size: Long = 0,
+    val browser_download_url: String = ""
+)
+
+@Serializable
+data class GitHubReleaseDto(
+    val tag_name: String = "",
+    val name: String = "",
+    val body: String = "",
+    val html_url: String = "",
+    val assets: List<GitHubAssetDto> = emptyList()
+)
+
 enum class LibraryFormatFilter(val label: String) {
     ALL("Tous formats"),
     COMIC_MANGA("BD / Manga"),
