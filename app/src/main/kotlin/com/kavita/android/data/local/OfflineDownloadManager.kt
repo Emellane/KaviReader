@@ -9,14 +9,21 @@ import com.kavita.android.data.model.ProgressDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class OfflineDownloadManager(
     context: Context,
@@ -32,11 +39,14 @@ class OfflineDownloadManager(
     private val _downloads = MutableStateFlow<List<DownloadedChapterMeta>>(emptyList())
     val downloads: StateFlow<List<DownloadedChapterMeta>> = _downloads.asStateFlow()
 
+    private val _storageBytes = MutableStateFlow(0L)
+    val storageBytes: StateFlow<Long> = _storageBytes.asStateFlow()
+
     private val _activeProgress = MutableStateFlow<Map<Int, Float>>(emptyMap())
     val activeProgress: StateFlow<Map<Int, Float>> = _activeProgress.asStateFlow()
 
     init {
-        refreshDownloads()
+        scope.launch { refreshDownloads() }
     }
 
     private fun chapterDir(chapterId: Int): File = File(rootDir, "chapter_$chapterId")
@@ -53,6 +63,7 @@ class OfflineDownloadManager(
             ?.sortedByDescending { it.downloadedAt }
             ?: emptyList()
         _downloads.value = list
+        _storageBytes.value = rootDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
     fun getDownloadedMeta(chapterId: Int): DownloadedChapterMeta? =
@@ -63,22 +74,23 @@ class OfflineDownloadManager(
                 else null
             }
 
-    fun isDownloaded(chapterId: Int): Boolean = metaFile(chapterId).exists()
+    fun isDownloaded(chapterId: Int): Boolean =
+        _downloads.value.any { it.chapterId == chapterId } || metaFile(chapterId).exists()
 
     fun getOfflineImageFile(chapterId: Int, page: Int): File? {
         val f = File(chapterDir(chapterId), "page_$page.img")
         return if (f.exists() && f.length() > 0L) f else null
     }
 
-    fun getOfflineEpubHtml(chapterId: Int, page: Int): String? {
+    suspend fun getOfflineEpubHtml(chapterId: Int, page: Int): String? = withContext(Dispatchers.IO) {
         val f = File(chapterDir(chapterId), "page_$page.html")
-        return if (f.exists()) f.readText() else null
+        if (f.exists()) f.readText() else null
     }
 
-    fun getOfflineEpubToc(chapterId: Int): List<BookChapterItemDto> {
+    suspend fun getOfflineEpubToc(chapterId: Int): List<BookChapterItemDto> = withContext(Dispatchers.IO) {
         val f = File(chapterDir(chapterId), "toc.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<BookChapterItemDto>>(f.readText()) }.getOrDefault(emptyList())
+        if (!f.exists()) return@withContext emptyList()
+        runCatching { json.decodeFromString<List<BookChapterItemDto>>(f.readText()) }.getOrDefault(emptyList())
     }
 
     fun getOfflinePdfFile(chapterId: Int): File? {
@@ -97,7 +109,9 @@ class OfflineDownloadManager(
                     dirtyProgress = current.dirtyProgress || markDirty
                 )
                 mf.writeText(json.encodeToString(updated))
-                refreshDownloads()
+                _downloads.update { list ->
+                    list.map { if (it.chapterId == chapterId) updated else it }
+                }
             }
         }
     }
@@ -143,6 +157,30 @@ class OfflineDownloadManager(
         }
     }
 
+    private suspend fun downloadPagesInParallel(
+        chapterId: Int,
+        totalPages: Int,
+        concurrency: Int,
+        block: suspend (Int) -> Unit
+    ) = coroutineScope {
+        val semaphore = Semaphore(concurrency)
+        val completed = AtomicInteger(0)
+        val lastEmitMs = AtomicLong(0L)
+        (0 until totalPages).map { page ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    block(page)
+                    val done = completed.incrementAndGet()
+                    val now = System.currentTimeMillis()
+                    val prev = lastEmitMs.get()
+                    if (done == totalPages || (now - prev >= 200L && lastEmitMs.compareAndSet(prev, now))) {
+                        _activeProgress.update { it + (chapterId to done.toFloat() / totalPages.toFloat()) }
+                    }
+                }
+            }
+        }.awaitAll()
+    }
+
     fun downloadChapter(
         chapterId: Int,
         fallbackSeriesName: String,
@@ -172,18 +210,16 @@ class OfflineDownloadManager(
                         // EPUB
                         val toc = apiClient.getBookChapters(chapterId)
                         File(dir, "toc.json").writeText(json.encodeToString(toc))
-                        for (page in 0 until totalPages) {
+                        downloadPagesInParallel(chapterId, totalPages, concurrency = 3) { page ->
                             val html = apiClient.getBookPageHtml(chapterId, page)
                             File(dir, "page_$page.html").writeText(html)
-                            _activeProgress.update { it + (chapterId to (page + 1).toFloat() / totalPages.toFloat()) }
                         }
                     }
 
                     else -> {
                         // Images / Manga / CBZ / CBR
-                        for (page in 0 until totalPages) {
+                        downloadPagesInParallel(chapterId, totalPages, concurrency = 4) { page ->
                             apiClient.downloadReaderImageToFile(chapterId, page, File(dir, "page_$page.img"))
-                            _activeProgress.update { it + (chapterId to (page + 1).toFloat() / totalPages.toFloat()) }
                         }
                     }
                 }
@@ -219,7 +255,4 @@ class OfflineDownloadManager(
         rootDir.listFiles()?.forEach { it.deleteRecursively() }
         refreshDownloads()
     }
-
-    fun totalStorageBytes(): Long =
-        rootDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 }

@@ -38,6 +38,23 @@ import coil.size.Precision
 import com.kavita.android.data.model.SeriesDto
 
 @Composable
+fun rememberSizedImageRequest(
+    model: Any,
+    widthPx: Int,
+    heightPx: Int
+): ImageRequest {
+    val context = LocalContext.current
+    return androidx.compose.runtime.remember(model, widthPx, heightPx) {
+        ImageRequest.Builder(context)
+            .data(model)
+            .size(widthPx, heightPx)
+            .precision(Precision.INEXACT)
+            .allowRgb565(true)
+            .build()
+    }
+}
+
+@Composable
 fun SeriesPosterCard(
     series: SeriesDto,
     coverUrl: String,
@@ -60,15 +77,7 @@ fun SeriesPosterCard(
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            val context = LocalContext.current
-            val coverRequest = androidx.compose.runtime.remember(coverUrl) {
-                ImageRequest.Builder(context)
-                    .data(coverUrl)
-                    .size(360, 540)
-                    .precision(Precision.INEXACT)
-                    .allowRgb565(true)
-                    .build()
-            }
+            val coverRequest = rememberSizedImageRequest(coverUrl, widthPx = 360, heightPx = 540)
             AsyncImage(
                 model = coverRequest,
                 imageLoader = imageLoader,

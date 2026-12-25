@@ -36,12 +36,26 @@ fun KavitaNavigation(container: KavitaAppContainer) {
 
     val startKey: NavKey = if (currentSession.isLoggedIn) HomeRoute else LoginRoute
     val backStack = rememberNavBackStack(startKey)
+    val goBack: () -> Unit = { backStack.removeLastOrNull() }
+    val openSeries: (Int) -> Unit = { seriesId ->
+        backStack.add(SeriesDetailRoute(seriesId = seriesId))
+    }
+    val openReader: (Int, Int, Int, Int) -> Unit = { chapterId, seriesId, volumeId, format ->
+        backStack.add(
+            ReaderRoute(
+                chapterId = chapterId,
+                seriesId = seriesId,
+                volumeId = volumeId,
+                format = format
+            )
+        )
+    }
 
     NavDisplay(
         backStack = backStack,
         onBack = {
             if (backStack.size > 1) {
-                backStack.removeLastOrNull()
+                goBack()
             }
         },
         entryProvider = entryProvider {
@@ -67,19 +81,8 @@ fun KavitaNavigation(container: KavitaAppContainer) {
                     onOpenReadingList = { rl ->
                         backStack.add(ReadingListDetailRoute(readingListId = rl.id, title = rl.title))
                     },
-                    onOpenSeries = { seriesId ->
-                        backStack.add(SeriesDetailRoute(seriesId = seriesId))
-                    },
-                    onOpenReader = { chapterId, seriesId, volumeId, format ->
-                        backStack.add(
-                            ReaderRoute(
-                                chapterId = chapterId,
-                                seriesId = seriesId,
-                                volumeId = volumeId,
-                                format = format
-                            )
-                        )
-                    },
+                    onOpenSeries = openSeries,
+                    onOpenReader = openReader,
                     onOpenSettings = {
                         backStack.add(SettingsRoute)
                     }
@@ -91,10 +94,8 @@ fun KavitaNavigation(container: KavitaAppContainer) {
                     container = container,
                     libraryId = route.libraryId,
                     libraryName = route.libraryName,
-                    onBack = { backStack.removeLastOrNull() },
-                    onOpenSeries = { seriesId ->
-                        backStack.add(SeriesDetailRoute(seriesId = seriesId))
-                    }
+                    onBack = goBack,
+                    onOpenSeries = openSeries
                 )
             }
 
@@ -103,10 +104,8 @@ fun KavitaNavigation(container: KavitaAppContainer) {
                     container = container,
                     collectionId = route.collectionId,
                     title = route.title,
-                    onBack = { backStack.removeLastOrNull() },
-                    onOpenSeries = { seriesId ->
-                        backStack.add(SeriesDetailRoute(seriesId = seriesId))
-                    }
+                    onBack = goBack,
+                    onOpenSeries = openSeries
                 )
             }
 
@@ -115,17 +114,8 @@ fun KavitaNavigation(container: KavitaAppContainer) {
                     container = container,
                     readingListId = route.readingListId,
                     title = route.title,
-                    onBack = { backStack.removeLastOrNull() },
-                    onOpenReader = { chapterId, seriesId, volumeId, format ->
-                        backStack.add(
-                            ReaderRoute(
-                                chapterId = chapterId,
-                                seriesId = seriesId,
-                                volumeId = volumeId,
-                                format = format
-                            )
-                        )
-                    }
+                    onBack = goBack,
+                    onOpenReader = openReader
                 )
             }
 
@@ -133,17 +123,8 @@ fun KavitaNavigation(container: KavitaAppContainer) {
                 SeriesDetailScreen(
                     container = container,
                     seriesId = route.seriesId,
-                    onBack = { backStack.removeLastOrNull() },
-                    onOpenReader = { chapterId, seriesId, volumeId, format ->
-                        backStack.add(
-                            ReaderRoute(
-                                chapterId = chapterId,
-                                seriesId = seriesId,
-                                volumeId = volumeId,
-                                format = format
-                            )
-                        )
-                    }
+                    onBack = goBack,
+                    onOpenReader = openReader
                 )
             }
 
@@ -154,14 +135,14 @@ fun KavitaNavigation(container: KavitaAppContainer) {
                     seriesId = route.seriesId,
                     volumeId = route.volumeId,
                     format = route.format,
-                    onBack = { backStack.removeLastOrNull() }
+                    onBack = goBack
                 )
             }
 
             entry<SettingsRoute> {
                 SettingsScreen(
                     container = container,
-                    onBack = { backStack.removeLastOrNull() },
+                    onBack = goBack,
                     onLoggedOut = {
                         backStack.clear()
                         backStack.add(LoginRoute)

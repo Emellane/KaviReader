@@ -8,6 +8,11 @@ import com.kavita.android.data.api.AppUpdateChecker
 import com.kavita.android.data.api.KavitaApiClient
 import com.kavita.android.data.local.OfflineDownloadManager
 import com.kavita.android.data.local.SessionStore
+import com.kavita.android.data.model.BookmarkDto
+import com.kavita.android.data.model.CollectionDto
+import com.kavita.android.data.model.LibraryDto
+import com.kavita.android.data.model.ReadingListDto
+import com.kavita.android.data.model.SeriesDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,6 +21,21 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+
+data class DashboardSnapshot(
+    val libraries: List<LibraryDto>,
+    val onDeck: List<SeriesDto>,
+    val recentlyAdded: List<SeriesDto>,
+    val wantToRead: List<SeriesDto>,
+    val allSeries: List<SeriesDto>,
+    val collections: List<CollectionDto>,
+    val readingLists: List<ReadingListDto>,
+    val bookmarks: List<BookmarkDto>,
+    val fetchedAtMs: Long
+) {
+    fun isFresh(ttlMs: Long = 60_000L): Boolean =
+        (System.currentTimeMillis() - fetchedAtMs) < ttlMs
+}
 
 class KavitaAppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -69,6 +89,13 @@ class KavitaAppContainer(context: Context) {
     val updateChecker: AppUpdateChecker = AppUpdateChecker(httpClient)
 
     val downloadManager: OfflineDownloadManager = OfflineDownloadManager(appContext, apiClient)
+
+    @Volatile
+    var dashboardCache: DashboardSnapshot? = null
+
+    fun clearSessionCaches() {
+        dashboardCache = null
+    }
 
     val imageLoader: ImageLoader = ImageLoader.Builder(appContext)
         .okHttpClient(httpClient)

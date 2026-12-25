@@ -64,6 +64,7 @@ import com.kavita.android.data.model.LibraryFormatFilter
 import com.kavita.android.data.model.LibrarySortOption
 import com.kavita.android.data.model.SeriesDto
 import com.kavita.android.ui.components.SeriesPosterCard
+import com.kavita.android.ui.components.rememberSizedImageRequest
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -274,7 +275,11 @@ fun LibraryScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     AsyncImage(
-                                        model = container.apiClient.seriesCoverUrl(baseUrl, apiKey, series.id),
+                                        model = rememberSizedImageRequest(
+                                            model = container.apiClient.seriesCoverUrl(baseUrl, apiKey, series.id),
+                                            widthPx = 180,
+                                            heightPx = 270
+                                        ),
                                         imageLoader = container.imageLoader,
                                         contentDescription = series.name,
                                         contentScale = ContentScale.Crop,

@@ -68,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import com.kavita.android.R
+import com.kavita.android.data.DashboardSnapshot
 import com.kavita.android.data.KavitaAppContainer
 import com.kavita.android.data.model.BookmarkDto
 import com.kavita.android.data.model.CollectionDto
@@ -76,6 +77,7 @@ import com.kavita.android.data.model.ReadingListDto
 import com.kavita.android.data.model.SearchSeriesDto
 import com.kavita.android.data.model.SeriesDto
 import com.kavita.android.ui.components.SeriesPosterCard
+import com.kavita.android.ui.components.rememberSizedImageRequest
 import com.kavita.android.ui.downloads.DownloadsTabContent
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -115,7 +117,25 @@ fun HomeScreen(
     var searchResults by remember { mutableStateOf<List<SearchSeriesDto>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
 
-    fun loadDashboard(silent: Boolean = false) {
+    fun applySnapshot(snapshot: DashboardSnapshot) {
+        libraries = snapshot.libraries
+        onDeck = snapshot.onDeck
+        recentlyAdded = snapshot.recentlyAdded
+        wantToRead = snapshot.wantToRead
+        allSeries = snapshot.allSeries
+        collections = snapshot.collections
+        readingLists = snapshot.readingLists
+        bookmarks = snapshot.bookmarks
+    }
+
+    fun loadDashboard(silent: Boolean = false, forceRefresh: Boolean = false) {
+        val cached = container.dashboardCache
+        if (!forceRefresh && cached != null && cached.isFresh()) {
+            applySnapshot(cached)
+            isLoading = false
+            isRefreshing = false
+            return
+        }
         scope.launch {
             if (!silent) isLoading = true else isRefreshing = true
             errorMessage = null
@@ -132,14 +152,19 @@ fun HomeScreen(
                     val bmDeferred = async { container.apiClient.getAllBookmarks() }
 
                     syncDeferred.await()
-                    libraries = libsDeferred.await()
-                    onDeck = onDeckDeferred.await()
-                    recentlyAdded = recentDeferred.await()
-                    wantToRead = wtrDeferred.await()
-                    allSeries = allDeferred.await()
-                    collections = colDeferred.await()
-                    readingLists = rlDeferred.await()
-                    bookmarks = bmDeferred.await()
+                    val snapshot = DashboardSnapshot(
+                        libraries = libsDeferred.await(),
+                        onDeck = onDeckDeferred.await(),
+                        recentlyAdded = recentDeferred.await(),
+                        wantToRead = wtrDeferred.await(),
+                        allSeries = allDeferred.await(),
+                        collections = colDeferred.await(),
+                        readingLists = rlDeferred.await(),
+                        bookmarks = bmDeferred.await(),
+                        fetchedAtMs = System.currentTimeMillis()
+                    )
+                    container.dashboardCache = snapshot
+                    applySnapshot(snapshot)
                 }
             }.onFailure { err ->
                 errorMessage = err.message ?: "Serveur Kavita injoignable. Utilisez l'onglet Hors-ligne pour vos téléchargements."
@@ -150,12 +175,12 @@ fun HomeScreen(
     }
 
     LaunchedEffect(Unit) {
-        loadDashboard(silent = false)
+        loadDashboard(silent = false, forceRefresh = false)
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (!isLoading) {
-            loadDashboard(silent = true)
+            loadDashboard(silent = true, forceRefresh = false)
         }
     }
 
@@ -300,7 +325,11 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     AsyncImage(
-                                        model = container.apiClient.seriesCoverUrl(baseUrl, apiKey, item.seriesId),
+                                        model = rememberSizedImageRequest(
+                                            model = container.apiClient.seriesCoverUrl(baseUrl, apiKey, item.seriesId),
+                                            widthPx = 180,
+                                            heightPx = 270
+                                        ),
                                         imageLoader = container.imageLoader,
                                         contentDescription = item.name,
                                         contentScale = ContentScale.Crop,
@@ -358,7 +387,7 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = { loadDashboard(silent = false) }) {
+                        OutlinedButton(onClick = { loadDashboard(silent = false, forceRefresh = true) }) {
                             Text("Réessayer")
                         }
                         OutlinedButton(onClick = { selectedTab = 3 }) {
@@ -370,7 +399,7 @@ fun HomeScreen(
         } else {
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
-                onRefresh = { loadDashboard(silent = true) },
+                onRefresh = { loadDashboard(silent = true, forceRefresh = true) },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -434,22 +463,7 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             if (wantToRead.isNotEmpty()) {
-                                item {
-                                    SectionHeader("À lire (${wantToRead.size})")
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        items(wantToRead, key = { it.id }) { series ->
-                                            SeriesPosterCard(
-                                                series = series,
-                                                coverUrl = container.apiClient.seriesCoverUrl(baseUrl, apiKey, series.id),
-                                                imageLoader = container.imageLoader,
-                                                onClick = { onOpenSeries(series.id) }
-                                            )
-                                        }
-                                    }
-                                }
+                                item { SeriesCarouselSection("À lire (${wantToRead.size})", wantToRead, baseUrl, apiKey, container, onOpenSeries) }
                             }
 
                             if (collections.isNotEmpty()) {
@@ -678,60 +692,15 @@ fun HomeScreen(
                             }
 
                             if (onDeck.isNotEmpty()) {
-                                item {
-                                    SectionHeader("En cours de lecture")
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        items(onDeck, key = { it.id }) { series ->
-                                            SeriesPosterCard(
-                                                series = series,
-                                                coverUrl = container.apiClient.seriesCoverUrl(baseUrl, apiKey, series.id),
-                                                imageLoader = container.imageLoader,
-                                                onClick = { onOpenSeries(series.id) }
-                                            )
-                                        }
-                                    }
-                                }
+                                item { SeriesCarouselSection("En cours de lecture", onDeck, baseUrl, apiKey, container, onOpenSeries) }
                             }
 
                             if (wantToRead.isNotEmpty()) {
-                                item {
-                                    SectionHeader("À lire")
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        items(wantToRead, key = { it.id }) { series ->
-                                            SeriesPosterCard(
-                                                series = series,
-                                                coverUrl = container.apiClient.seriesCoverUrl(baseUrl, apiKey, series.id),
-                                                imageLoader = container.imageLoader,
-                                                onClick = { onOpenSeries(series.id) }
-                                            )
-                                        }
-                                    }
-                                }
+                                item { SeriesCarouselSection("À lire", wantToRead, baseUrl, apiKey, container, onOpenSeries) }
                             }
 
                             if (recentlyAdded.isNotEmpty()) {
-                                item {
-                                    SectionHeader("Récemment ajoutés")
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        items(recentlyAdded, key = { it.id }) { series ->
-                                            SeriesPosterCard(
-                                                series = series,
-                                                coverUrl = container.apiClient.seriesCoverUrl(baseUrl, apiKey, series.id),
-                                                imageLoader = container.imageLoader,
-                                                onClick = { onOpenSeries(series.id) }
-                                            )
-                                        }
-                                    }
-                                }
+                                item { SeriesCarouselSection("Récemment ajoutés", recentlyAdded, baseUrl, apiKey, container, onOpenSeries) }
                             }
                         }
                     }
@@ -755,6 +724,31 @@ private fun StatPill(value: String, label: String) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun SeriesCarouselSection(
+    title: String,
+    seriesList: List<SeriesDto>,
+    baseUrl: String,
+    apiKey: String,
+    container: KavitaAppContainer,
+    onOpenSeries: (Int) -> Unit
+) {
+    SectionHeader(title)
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(seriesList, key = { it.id }) { series ->
+            SeriesPosterCard(
+                series = series,
+                coverUrl = container.apiClient.seriesCoverUrl(baseUrl, apiKey, series.id),
+                imageLoader = container.imageLoader,
+                onClick = { onOpenSeries(series.id) }
+            )
+        }
     }
 }
 

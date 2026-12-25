@@ -101,13 +101,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Dual URL Server card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Serveur Kavita (Local + Distant)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            SettingsSectionCard(title = "Serveur Kavita (Local + Distant)") {
                     Text(
                         "Utilisateur : ${session.username.ifBlank { "-" }} • v${session.kavitaVersion.ifBlank { "?" }}",
                         style = MaterialTheme.typography.bodySmall,
@@ -154,17 +148,10 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
             }
 
             // App theme
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Thème de l'application", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            SettingsSectionCard(title = "Thème de l'application") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppThemeMode.entries.forEach { mode ->
                             FilterChip(
@@ -174,17 +161,10 @@ fun SettingsScreen(
                             )
                         }
                     }
-                }
             }
 
             // Advanced Reader Settings
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Lecteur Manga / BD / PDF", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            SettingsSectionCard(title = "Lecteur Manga / BD / PDF") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         ReaderMode.entries.forEach { mode ->
                             FilterChip(
@@ -213,17 +193,10 @@ fun SettingsScreen(
                         checked = session.dualPageLandscape,
                         onCheckedChange = { scope.launch { container.sessionStore.setDualPageLandscape(it) } }
                     )
-                }
             }
 
             // EPUB Settings
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Lecteur EPUB", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            SettingsSectionCard(title = "Lecteur EPUB") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         EpubTheme.entries.forEach { theme ->
                             FilterChip(
@@ -245,17 +218,10 @@ fun SettingsScreen(
                         },
                         valueRange = 12f..30f
                     )
-                }
             }
 
             // App Update Checker (GitHub Releases: Emellane/KaviReader)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Mise à jour de KaviReader", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            SettingsSectionCard(title = "Mise à jour de KaviReader") {
                     Text(
                         "Version installée : v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodySmall,
@@ -329,7 +295,6 @@ fun SettingsScreen(
                         }
                         null -> {}
                     }
-                }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -337,6 +302,7 @@ fun SettingsScreen(
             OutlinedButton(
                 onClick = {
                     scope.launch {
+                        container.clearSessionCaches()
                         container.sessionStore.logout()
                         onLoggedOut()
                     }
@@ -350,6 +316,23 @@ fun SettingsScreen(
                 Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                 Text("  Se déconnecter", fontWeight = FontWeight.SemiBold)
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            content()
         }
     }
 }

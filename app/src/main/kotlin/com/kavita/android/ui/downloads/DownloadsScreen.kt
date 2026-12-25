@@ -49,10 +49,11 @@ fun DownloadsTabContent(
 ) {
     val downloads by container.downloadManager.downloads.collectAsState()
     val activeProgress by container.downloadManager.activeProgress.collectAsState()
+    val storageBytes by container.downloadManager.storageBytes.collectAsState()
     val scope = rememberCoroutineScope()
 
-    val storageMb = remember(downloads, activeProgress) {
-        container.downloadManager.totalStorageBytes() / (1024.0 * 1024.0)
+    val storageMb = remember(storageBytes) {
+        storageBytes / (1024.0 * 1024.0)
     }
 
     if (downloads.isEmpty() && activeProgress.isEmpty()) {

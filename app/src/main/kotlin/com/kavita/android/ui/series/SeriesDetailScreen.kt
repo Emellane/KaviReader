@@ -73,6 +73,7 @@ import com.kavita.android.data.model.ChapterDto
 import com.kavita.android.data.model.SeriesDto
 import com.kavita.android.data.model.SeriesMetadataDto
 import com.kavita.android.data.model.VolumeDto
+import com.kavita.android.ui.components.rememberSizedImageRequest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -185,6 +186,7 @@ fun SeriesDetailScreen(
                                         container.apiClient.addWantToRead(seriesId)
                                         isWantToRead = true
                                     }
+                                    container.dashboardCache = null
                                 }
                             }
                         }) {
@@ -202,6 +204,7 @@ fun SeriesDetailScreen(
                                     } else {
                                         container.apiClient.markSeriesRead(seriesId)
                                     }
+                                    container.dashboardCache = null
                                     loadDetails(silent = true)
                                 }
                             }
@@ -258,7 +261,7 @@ fun SeriesDetailScreen(
                     item {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             AsyncImage(
-                                model = coverUrl,
+                                model = rememberSizedImageRequest(coverUrl, widthPx = 240, heightPx = 360),
                                 imageLoader = container.imageLoader,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
@@ -286,7 +289,7 @@ fun SeriesDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 AsyncImage(
-                                    model = coverUrl,
+                                    model = rememberSizedImageRequest(coverUrl, widthPx = 360, heightPx = 540),
                                     imageLoader = container.imageLoader,
                                     contentDescription = currentSeries.name,
                                     contentScale = ContentScale.Crop,

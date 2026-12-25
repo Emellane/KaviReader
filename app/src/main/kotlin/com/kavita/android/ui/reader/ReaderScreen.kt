@@ -117,6 +117,7 @@ import com.kavita.android.data.model.EpubTheme
 import com.kavita.android.data.model.ImageScaleMode
 import com.kavita.android.data.model.ProgressDto
 import com.kavita.android.data.model.ReaderMode
+import com.kavita.android.ui.components.rememberSizedImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -623,12 +624,12 @@ private fun ImageComicReaderView(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer(
-                            scaleX = webtoonScale,
-                            scaleY = webtoonScale,
-                            translationX = webtoonOffsetX,
+                        .graphicsLayer {
+                            scaleX = webtoonScale
+                            scaleY = webtoonScale
+                            translationX = webtoonOffsetX
                             translationY = webtoonOffsetY
-                        )
+                        }
                 ) {
                     items(totalPages, key = { it }, contentType = { "webtoon_page" }) { page ->
                         val model = pageModel(page)
@@ -713,7 +714,7 @@ private fun ImageComicReaderView(
                     ) {
                         if (leftPage < totalPages) {
                             AsyncImage(
-                                model = pageModel(leftPage),
+                                model = rememberSizedImageRequest(pageModel(leftPage), widthPx = 1080, heightPx = 1600),
                                 imageLoader = container.imageLoader,
                                 contentDescription = "Page ${leftPage + 1}",
                                 contentScale = ContentScale.Fit,
@@ -722,7 +723,7 @@ private fun ImageComicReaderView(
                         }
                         if (rightPage < totalPages) {
                             AsyncImage(
-                                model = pageModel(rightPage),
+                                model = rememberSizedImageRequest(pageModel(rightPage), widthPx = 1080, heightPx = 1600),
                                 imageLoader = container.imageLoader,
                                 contentDescription = "Page ${rightPage + 1}",
                                 contentScale = ContentScale.Fit,
@@ -749,40 +750,12 @@ private fun ImageComicReaderView(
         }
 
         // Top HUD
-        AnimatedVisibility(
+        ReaderTopHud(
             visible = showHud,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter)
+            title = info.seriesName,
+            subtitle = info.chapterTitle.ifBlank { "Chapitre ${info.chapterNumber}" },
+            onBack = onBack
         ) {
-            Surface(color = Color.Black.copy(alpha = 0.80f)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour", tint = Color.White)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = info.seriesName,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = info.chapterTitle.ifBlank { "Chapitre ${info.chapterNumber}" },
-                            color = Color.White.copy(alpha = 0.75f),
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                     if (readerMode == ReaderMode.WEBTOON) {
                         IconButton(onClick = {
                             if (!autoScrollEnabled) {
@@ -881,95 +854,30 @@ private fun ImageComicReaderView(
                             }
                         }
                     }
-                }
-            }
         }
 
         // Bottom HUD
-        AnimatedVisibility(
+        ReaderBottomHud(
             visible = showHud,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter)
-        ) {
-            Surface(color = Color.Black.copy(alpha = 0.80f)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = { prevChapterId?.let(onSelectChapter) },
-                            enabled = prevChapterId != null
-                        ) {
-                            Icon(
-                                Icons.Filled.SkipPrevious,
-                                contentDescription = "Chapitre précédent",
-                                tint = if (prevChapterId != null) Color.White else Color.White.copy(alpha = 0.3f)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Page ${currentPage + 1} / $totalPages",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                                Text(
-                                    text = if (isDualPage) "Double-page" else readerMode.label,
-                                    color = Color.White.copy(alpha = 0.7f),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
-                            if (totalPages > 1) {
-                                Slider(
-                                    value = currentPage.toFloat(),
-                                    onValueChange = { target ->
-                                        val idx = target.toInt().coerceIn(0, totalPages - 1)
-                                        currentPage = idx
-                                        scope.launch {
-                                            if (readerMode == ReaderMode.WEBTOON) {
-                                                listState.scrollToItem(idx)
-                                            } else {
-                                                val spread = if (isDualPage) (idx / 2).coerceIn(0, spreadCount - 1) else idx
-                                                pagerState.scrollToPage(spread)
-                                            }
-                                        }
-                                    },
-                                    valueRange = 0f..(totalPages - 1).toFloat()
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { nextChapterId?.let(onSelectChapter) },
-                            enabled = nextChapterId != null
-                        ) {
-                            Icon(
-                                Icons.Filled.SkipNext,
-                                contentDescription = "Chapitre suivant",
-                                tint = if (nextChapterId != null) Color.White else Color.White.copy(alpha = 0.3f)
-                            )
-                        }
+            currentPage = currentPage,
+            totalPages = totalPages,
+            modeLabel = if (isDualPage) "Double-page" else readerMode.label,
+            prevChapterId = prevChapterId,
+            nextChapterId = nextChapterId,
+            onSelectChapter = onSelectChapter,
+            onPageChange = { idx ->
+                currentPage = idx
+                scope.launch {
+                    if (readerMode == ReaderMode.WEBTOON) {
+                        listState.scrollToItem(idx)
+                    } else {
+                        val spread = if (isDualPage) (idx / 2).coerceIn(0, spreadCount - 1) else idx
+                        pagerState.scrollToPage(spread)
                     }
                 }
             }
-        }
-        // Warm night / blue-light filter overlay
-        if (nightFilterAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFFFF8C00).copy(alpha = nightFilterAlpha))
-            )
-        }
+        )
+        ReaderNightFilterOverlay(nightFilterAlpha)
     }
 
     if (showBrightness) {
@@ -986,36 +894,154 @@ private fun ImageComicReaderView(
     }
 }
 
-private enum class TapZone { LEFT, CENTER, RIGHT }
+@Composable
+private fun ReaderNightFilterOverlay(alpha: Float) {
+    if (alpha > 0.01f) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFFFF8C00).copy(alpha = alpha))
+        )
+    }
+}
 
 @Composable
-private fun ZoomableImagePage(
-    imageModel: Any,
-    imageLoader: coil.ImageLoader,
-    scaleMode: ImageScaleMode,
-    contentDescription: String,
-    onTapZone: (TapZone) -> Unit
+private fun androidx.compose.foundation.layout.BoxScope.ReaderTopHud(
+    visible: Boolean,
+    title: String,
+    subtitle: String,
+    onBack: () -> Unit,
+    actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
 ) {
-    val context = LocalContext.current
-    var scale by remember(imageModel, scaleMode) { mutableFloatStateOf(1f) }
-    var offset by remember(imageModel, scaleMode) { mutableStateOf(Offset.Zero) }
-
-    val request = remember(imageModel) {
-        ImageRequest.Builder(context)
-            .data(imageModel)
-            .size(1600, 2400)
-            .precision(Precision.INEXACT)
-            .allowRgb565(true)
-            .build()
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier.align(Alignment.TopCenter)
+    ) {
+        Surface(color = Color.Black.copy(alpha = 0.80f)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour", tint = Color.White)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                actions()
+            }
+        }
     }
+}
 
-    val contentScale = when (scaleMode) {
-        ImageScaleMode.FIT -> ContentScale.Fit
-        ImageScaleMode.FILL_WIDTH -> ContentScale.FillWidth
-        ImageScaleMode.FILL_HEIGHT -> ContentScale.FillHeight
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.ReaderBottomHud(
+    visible: Boolean,
+    currentPage: Int,
+    totalPages: Int,
+    modeLabel: String?,
+    prevChapterId: Int?,
+    nextChapterId: Int?,
+    onSelectChapter: (Int) -> Unit,
+    onPageChange: (Int) -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier.align(Alignment.BottomCenter)
+    ) {
+        Surface(color = Color.Black.copy(alpha = 0.80f)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { prevChapterId?.let(onSelectChapter) },
+                    enabled = prevChapterId != null
+                ) {
+                    Icon(
+                        Icons.Filled.SkipPrevious,
+                        contentDescription = "Chapitre précédent",
+                        tint = if (prevChapterId != null) Color.White else Color.White.copy(alpha = 0.3f)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Page ${currentPage + 1} / $totalPages",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        if (modeLabel != null) {
+                            Text(
+                                text = modeLabel,
+                                color = Color.White.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                    if (totalPages > 1) {
+                        Slider(
+                            value = currentPage.toFloat(),
+                            onValueChange = { target ->
+                                onPageChange(target.toInt().coerceIn(0, totalPages - 1))
+                            },
+                            valueRange = 0f..(totalPages - 1).toFloat()
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { nextChapterId?.let(onSelectChapter) },
+                    enabled = nextChapterId != null
+                ) {
+                    Icon(
+                        Icons.Filled.SkipNext,
+                        contentDescription = "Chapitre suivant",
+                        tint = if (nextChapterId != null) Color.White else Color.White.copy(alpha = 0.3f)
+                    )
+                }
+            }
+        }
     }
+}
 
-    val scrollModifier = if (scaleMode == ImageScaleMode.FILL_WIDTH && scale <= 1.02f) {
+@Composable
+private fun ZoomablePageContainer(
+    resetKey: Any,
+    onTapZone: (TapZone) -> Unit,
+    allowVerticalScrollWhenUnzoomed: Boolean = false,
+    content: @Composable (isZoomed: Boolean, transformModifier: Modifier) -> Unit
+) {
+    var scale by remember(resetKey) { mutableFloatStateOf(1f) }
+    var offset by remember(resetKey) { mutableStateOf(Offset.Zero) }
+    val isZoomed = scale > 1.02f
+    val scrollModifier = if (allowVerticalScrollWhenUnzoomed && !isZoomed) {
         Modifier.verticalScroll(rememberScrollState())
     } else {
         Modifier
@@ -1024,7 +1050,7 @@ private fun ZoomableImagePage(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(imageModel, scaleMode) {
+            .pointerInput(resetKey) {
                 detectTapGestures(
                     onTap = { tapOffset ->
                         val width = size.width.toFloat().coerceAtLeast(1f)
@@ -1054,7 +1080,7 @@ private fun ZoomableImagePage(
                     }
                 )
             }
-            .pointerInput(imageModel, scaleMode) {
+            .pointerInput(resetKey) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     do {
@@ -1088,20 +1114,55 @@ private fun ZoomableImagePage(
                 }
             }
             .then(scrollModifier),
-        contentAlignment = if (scaleMode == ImageScaleMode.FILL_WIDTH && scale <= 1.02f) Alignment.TopCenter else Alignment.Center
+        contentAlignment = if (allowVerticalScrollWhenUnzoomed && !isZoomed) Alignment.TopCenter else Alignment.Center
     ) {
+        val transformModifier = Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            translationX = offset.x
+            translationY = offset.y
+        }
+        content(isZoomed, transformModifier)
+    }
+}
+
+private enum class TapZone { LEFT, CENTER, RIGHT }
+
+@Composable
+private fun ZoomableImagePage(
+    imageModel: Any,
+    imageLoader: coil.ImageLoader,
+    scaleMode: ImageScaleMode,
+    contentDescription: String,
+    onTapZone: (TapZone) -> Unit
+) {
+    val context = LocalContext.current
+    val request = remember(imageModel) {
+        ImageRequest.Builder(context)
+            .data(imageModel)
+            .size(1600, 2400)
+            .precision(Precision.INEXACT)
+            .allowRgb565(true)
+            .build()
+    }
+    val contentScale = when (scaleMode) {
+        ImageScaleMode.FIT -> ContentScale.Fit
+        ImageScaleMode.FILL_WIDTH -> ContentScale.FillWidth
+        ImageScaleMode.FILL_HEIGHT -> ContentScale.FillHeight
+    }
+
+    ZoomablePageContainer(
+        resetKey = Pair(imageModel, scaleMode),
+        onTapZone = onTapZone,
+        allowVerticalScrollWhenUnzoomed = scaleMode == ImageScaleMode.FILL_WIDTH
+    ) { isZoomed, transformModifier ->
         AsyncImage(
             model = request,
             imageLoader = imageLoader,
             contentDescription = contentDescription,
             contentScale = contentScale,
-            modifier = (if (scaleMode == ImageScaleMode.FILL_WIDTH && scale <= 1.02f) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
-                .graphicsLayer(
-                    scaleX = scale,
-                    scaleY = scale,
-                    translationX = offset.x,
-                    translationY = offset.y
-                )
+            modifier = (if (scaleMode == ImageScaleMode.FILL_WIDTH && !isZoomed) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
+                .then(transformModifier)
         )
     }
 }
@@ -1252,14 +1313,17 @@ private fun EpubReaderView(
                         }
                     },
                     update = { webView ->
-                        webView.setBackgroundColor(AndroidColor.parseColor(epubTheme.bgHex))
-                        webView.loadDataWithBaseURL(
-                            "${container.apiClient.effectiveBaseUrl(session.serverUrl)}/",
-                            styledHtml,
-                            "text/html",
-                            "UTF-8",
-                            null
-                        )
+                        if (webView.tag != styledHtml) {
+                            webView.tag = styledHtml
+                            webView.setBackgroundColor(AndroidColor.parseColor(epubTheme.bgHex))
+                            webView.loadDataWithBaseURL(
+                                "${container.apiClient.effectiveBaseUrl(session.serverUrl)}/",
+                                styledHtml,
+                                "text/html",
+                                "UTF-8",
+                                null
+                            )
+                        }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1358,13 +1422,7 @@ private fun EpubReaderView(
         )
     }
 
-    if (nightFilterAlpha > 0.01f) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFFFF8C00).copy(alpha = nightFilterAlpha))
-        )
-    }
+    ReaderNightFilterOverlay(nightFilterAlpha)
 
     if (showBrightness) {
         BrightnessDialog(
@@ -1489,9 +1547,9 @@ private fun PdfReaderView(
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }
             .distinctUntilChanged()
-            .collect { page ->
-                container.downloadManager.updateLocalProgress(chapterId, page)
-                container.apiClient.saveProgress(
+            .collectLatest { page ->
+                delay(450L)
+                val synced = container.apiClient.saveProgress(
                     ProgressDto(
                         volumeId = info.volumeId,
                         chapterId = chapterId,
@@ -1500,6 +1558,7 @@ private fun PdfReaderView(
                         libraryId = info.libraryId
                     )
                 )
+                container.downloadManager.updateLocalProgress(chapterId, page, markDirty = !synced)
             }
     }
 
@@ -1522,106 +1581,30 @@ private fun PdfReaderView(
             )
         }
 
-        AnimatedVisibility(
+        ReaderTopHud(
             visible = showHud,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter)
+            title = info.seriesName,
+            subtitle = "PDF • Page ${pagerState.currentPage + 1} / $totalPages",
+            onBack = onBack
         ) {
-            Surface(color = Color.Black.copy(alpha = 0.80f)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour", tint = Color.White)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = info.seriesName,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "PDF • Page ${pagerState.currentPage + 1} / $totalPages",
-                            color = Color.White.copy(alpha = 0.75f),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    IconButton(onClick = { showBrightness = true }) {
-                        Icon(Icons.Filled.Brightness6, contentDescription = "Luminosité & Nuit", tint = Color.White)
-                    }
-                }
+            IconButton(onClick = { showBrightness = true }) {
+                Icon(Icons.Filled.Brightness6, contentDescription = "Luminosité & Nuit", tint = Color.White)
             }
         }
 
-        AnimatedVisibility(
+        ReaderBottomHud(
             visible = showHud,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter)
-        ) {
-            Surface(color = Color.Black.copy(alpha = 0.80f)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { prevChapterId?.let(onSelectChapter) },
-                        enabled = prevChapterId != null
-                    ) {
-                        Icon(
-                            Icons.Filled.SkipPrevious,
-                            contentDescription = "Chapitre précédent",
-                            tint = if (prevChapterId != null) Color.White else Color.White.copy(alpha = 0.3f)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Page ${pagerState.currentPage + 1} / $totalPages",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                        if (totalPages > 1) {
-                            Slider(
-                                value = pagerState.currentPage.toFloat(),
-                                onValueChange = { value ->
-                                    scope.launch { pagerState.scrollToPage(value.toInt().coerceIn(0, totalPages - 1)) }
-                                },
-                                valueRange = 0f..(totalPages - 1).toFloat()
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { nextChapterId?.let(onSelectChapter) },
-                        enabled = nextChapterId != null
-                    ) {
-                        Icon(
-                            Icons.Filled.SkipNext,
-                            contentDescription = "Chapitre suivant",
-                            tint = if (nextChapterId != null) Color.White else Color.White.copy(alpha = 0.3f)
-                        )
-                    }
-                }
+            currentPage = pagerState.currentPage,
+            totalPages = totalPages,
+            modeLabel = null,
+            prevChapterId = prevChapterId,
+            nextChapterId = nextChapterId,
+            onSelectChapter = onSelectChapter,
+            onPageChange = { idx ->
+                scope.launch { pagerState.scrollToPage(idx) }
             }
-        }
-        // Warm night / blue-light filter overlay
-        if (nightFilterAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFFFF8C00).copy(alpha = nightFilterAlpha))
-            )
-        }
+        )
+        ReaderNightFilterOverlay(nightFilterAlpha)
     }
 
     if (showBrightness) {
@@ -1645,8 +1628,6 @@ private fun PdfPageBitmapView(
     onTapZone: (TapZone) -> Unit
 ) {
     var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
-    var scale by remember(pageIndex) { mutableFloatStateOf(1f) }
-    var offset by remember(pageIndex) { mutableStateOf(Offset.Zero) }
 
     LaunchedEffect(pageIndex) {
         bitmap = withContext(Dispatchers.IO) {
@@ -1666,74 +1647,10 @@ private fun PdfPageBitmapView(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(pageIndex) {
-                detectTapGestures(
-                    onTap = { tapOffset ->
-                        val width = size.width.toFloat().coerceAtLeast(1f)
-                        val zone = when {
-                            tapOffset.x < width * 0.28f -> TapZone.LEFT
-                            tapOffset.x > width * 0.72f -> TapZone.RIGHT
-                            else -> TapZone.CENTER
-                        }
-                        onTapZone(zone)
-                    },
-                    onDoubleTap = { tapOffset ->
-                        if (scale > 1.2f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            val targetScale = 2.5f
-                            val maxX = (size.width * (targetScale - 1f)) / 2f
-                            val maxY = (size.height * (targetScale - 1f)) / 2f
-                            val focalX = tapOffset.x - size.width / 2f
-                            val focalY = tapOffset.y - size.height / 2f
-                            scale = targetScale
-                            offset = Offset(
-                                x = (-focalX * targetScale).coerceIn(-maxX, maxX),
-                                y = (-focalY * targetScale).coerceIn(-maxY, maxY)
-                            )
-                        }
-                    }
-                )
-            }
-            .pointerInput(pageIndex) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent()
-                        val pressedCount = event.changes.count { it.pressed }
-                        if (pressedCount >= 2 || scale > 1.02f) {
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-                            val centroid = event.calculateCentroid(useCurrent = false)
-                            if (zoomChange != 1f || panChange != Offset.Zero) {
-                                val oldScale = scale
-                                val newScale = (oldScale * zoomChange).coerceIn(1f, 5f)
-                                val ratio = newScale / oldScale
-                                val maxX = (size.width * (newScale - 1f)) / 2f
-                                val maxY = (size.height * (newScale - 1f)) / 2f
-                                scale = newScale
-                                offset = if (newScale > 1.02f) {
-                                    val focalX = if (pressedCount >= 2 && centroid != Offset.Unspecified) centroid.x - size.width / 2f else 0f
-                                    val focalY = if (pressedCount >= 2 && centroid != Offset.Unspecified) centroid.y - size.height / 2f else 0f
-                                    Offset(
-                                        x = ((offset.x - focalX) * ratio + focalX + panChange.x).coerceIn(-maxX, maxX),
-                                        y = ((offset.y - focalY) * ratio + focalY + panChange.y).coerceIn(-maxY, maxY)
-                                    )
-                                } else {
-                                    Offset.Zero
-                                }
-                                event.changes.forEach { it.consume() }
-                            }
-                        }
-                    } while (event.changes.any { it.pressed })
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
+    ZoomablePageContainer(
+        resetKey = pageIndex,
+        onTapZone = onTapZone
+    ) { _, transformModifier ->
         val bmp = bitmap
         if (bmp != null) {
             Image(
@@ -1742,12 +1659,7 @@ private fun PdfPageBitmapView(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y
-                    )
+                    .then(transformModifier)
             )
         } else {
             CircularProgressIndicator()
