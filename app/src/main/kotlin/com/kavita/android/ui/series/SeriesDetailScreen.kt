@@ -186,7 +186,7 @@ fun SeriesDetailScreen(
                                         container.apiClient.addWantToRead(seriesId)
                                         isWantToRead = true
                                     }
-                                    container.dashboardCache = null
+                                    container.invalidateDashboardCache()
                                 }
                             }
                         }) {
@@ -204,7 +204,7 @@ fun SeriesDetailScreen(
                                     } else {
                                         container.apiClient.markSeriesRead(seriesId)
                                     }
-                                    container.dashboardCache = null
+                                    container.invalidateDashboardCache()
                                     loadDetails(silent = true)
                                 }
                             }

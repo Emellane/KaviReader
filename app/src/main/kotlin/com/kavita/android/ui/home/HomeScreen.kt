@@ -136,6 +136,7 @@ fun HomeScreen(
             isRefreshing = false
             return
         }
+        val requestGeneration = container.currentSessionGeneration()
         scope.launch {
             if (!silent) isLoading = true else isRefreshing = true
             errorMessage = null
@@ -163,14 +164,19 @@ fun HomeScreen(
                         bookmarks = bmDeferred.await(),
                         fetchedAtMs = System.currentTimeMillis()
                     )
-                    container.dashboardCache = snapshot
-                    applySnapshot(snapshot)
+                    if (container.storeDashboardCache(snapshot, requestGeneration)) {
+                        applySnapshot(snapshot)
+                    }
                 }
             }.onFailure { err ->
-                errorMessage = err.message ?: "Serveur Kavita injoignable. Utilisez l'onglet Hors-ligne pour vos téléchargements."
+                if (container.currentSessionGeneration() == requestGeneration) {
+                    errorMessage = err.message ?: "Serveur Kavita injoignable. Utilisez l'onglet Hors-ligne pour vos téléchargements."
+                }
             }
-            isLoading = false
-            isRefreshing = false
+            if (container.currentSessionGeneration() == requestGeneration) {
+                isLoading = false
+                isRefreshing = false
+            }
         }
     }
 

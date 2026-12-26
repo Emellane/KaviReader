@@ -135,6 +135,7 @@ fun SettingsScreen(
                             scope.launch {
                                 container.sessionStore.setServerUrl(container.apiClient.normalizeUrl(localUrlInput))
                                 container.sessionStore.setRemoteServerUrl(container.apiClient.normalizeUrl(remoteUrlInput))
+                                container.clearSessionCaches()
                                 savedBanner = true
                             }
                         },

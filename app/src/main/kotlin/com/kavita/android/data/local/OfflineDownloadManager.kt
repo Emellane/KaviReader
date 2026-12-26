@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -35,6 +37,7 @@ class OfflineDownloadManager(
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+    private val metaMutex = Mutex()
 
     private val _downloads = MutableStateFlow<List<DownloadedChapterMeta>>(emptyList())
     val downloads: StateFlow<List<DownloadedChapterMeta>> = _downloads.asStateFlow()
@@ -46,33 +49,45 @@ class OfflineDownloadManager(
     val activeProgress: StateFlow<Map<Int, Float>> = _activeProgress.asStateFlow()
 
     init {
-        scope.launch { refreshDownloads() }
+        refreshDownloads()
     }
 
     private fun chapterDir(chapterId: Int): File = File(rootDir, "chapter_$chapterId")
     private fun metaFile(chapterId: Int): File = File(chapterDir(chapterId), "meta.json")
 
-    fun refreshDownloads() {
+    private fun readMeta(file: File): DownloadedChapterMeta? =
+        if (!file.exists()) null
+        else runCatching { json.decodeFromString<DownloadedChapterMeta>(file.readText()) }.getOrNull()
+
+    private fun writeMetaAtomically(file: File, meta: DownloadedChapterMeta) {
+        val parent = file.parentFile?.apply { mkdirs() }
+        val tmp = File(parent, "${file.name}.tmp")
+        tmp.writeText(json.encodeToString(meta))
+        if (!tmp.renameTo(file)) {
+            tmp.copyTo(file, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    private fun refreshDownloadsLocked() {
         val list = rootDir.listFiles()
             ?.filter { it.isDirectory && it.name.startsWith("chapter_") }
-            ?.mapNotNull { dir ->
-                val mf = File(dir, "meta.json")
-                if (!mf.exists()) null
-                else runCatching { json.decodeFromString<DownloadedChapterMeta>(mf.readText()) }.getOrNull()
-            }
+            ?.mapNotNull { dir -> readMeta(File(dir, "meta.json")) }
             ?.sortedByDescending { it.downloadedAt }
             ?: emptyList()
         _downloads.value = list
         _storageBytes.value = rootDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
+    fun refreshDownloads() {
+        scope.launch {
+            metaMutex.withLock { refreshDownloadsLocked() }
+        }
+    }
+
     fun getDownloadedMeta(chapterId: Int): DownloadedChapterMeta? =
         _downloads.value.firstOrNull { it.chapterId == chapterId }
-            ?: run {
-                val mf = metaFile(chapterId)
-                if (mf.exists()) runCatching { json.decodeFromString<DownloadedChapterMeta>(mf.readText()) }.getOrNull()
-                else null
-            }
+            ?: readMeta(metaFile(chapterId))
 
     fun isDownloaded(chapterId: Int): Boolean =
         _downloads.value.any { it.chapterId == chapterId } || metaFile(chapterId).exists()
@@ -99,26 +114,28 @@ class OfflineDownloadManager(
     }
 
     fun updateLocalProgress(chapterId: Int, page: Int, markDirty: Boolean = false) {
-        val mf = metaFile(chapterId)
-        if (!mf.exists()) return
         scope.launch {
-            runCatching {
-                val current = json.decodeFromString<DownloadedChapterMeta>(mf.readText())
-                val updated = current.copy(
-                    lastPageRead = page,
-                    dirtyProgress = current.dirtyProgress || markDirty
-                )
-                mf.writeText(json.encodeToString(updated))
-                _downloads.update { list ->
-                    list.map { if (it.chapterId == chapterId) updated else it }
+            metaMutex.withLock {
+                val mf = metaFile(chapterId)
+                val current = readMeta(mf) ?: return@withLock
+                runCatching {
+                    val updated = current.copy(
+                        lastPageRead = page,
+                        dirtyProgress = current.dirtyProgress || markDirty
+                    )
+                    writeMetaAtomically(mf, updated)
+                    _downloads.update { list ->
+                        list.map { if (it.chapterId == chapterId) updated else it }
+                    }
                 }
             }
         }
     }
 
     suspend fun syncPendingProgress(): Int = withContext(Dispatchers.IO) {
+        val pending = metaMutex.withLock { _downloads.value.filter { it.dirtyProgress } }
         var synced = 0
-        for (meta in _downloads.value.filter { it.dirtyProgress }) {
+        for (meta in pending) {
             val ok = apiClient.saveProgress(
                 ProgressDto(
                     volumeId = meta.volumeId,
@@ -129,16 +146,23 @@ class OfflineDownloadManager(
                 )
             )
             if (ok) {
-                runCatching {
-                    val mf = metaFile(meta.chapterId)
-                    if (mf.exists()) {
-                        mf.writeText(json.encodeToString(meta.copy(dirtyProgress = false)))
-                        synced += 1
+                metaMutex.withLock {
+                    runCatching {
+                        val mf = metaFile(meta.chapterId)
+                        val latest = readMeta(mf) ?: return@withLock
+                        // Only clear dirtyProgress if no newer page was saved while saveProgress was in flight
+                        if (latest.lastPageRead == meta.lastPageRead) {
+                            val cleaned = latest.copy(dirtyProgress = false)
+                            writeMetaAtomically(mf, cleaned)
+                            _downloads.update { list ->
+                                list.map { if (it.chapterId == meta.chapterId) cleaned else it }
+                            }
+                            synced += 1
+                        }
                     }
                 }
             }
         }
-        if (synced > 0) refreshDownloads()
         synced
     }
 
@@ -236,8 +260,10 @@ class OfflineDownloadManager(
                     lastPageRead = progress.pageNum.coerceIn(0, (totalPages - 1).coerceAtLeast(0)),
                     downloadedAt = System.currentTimeMillis()
                 )
-                metaFile(chapterId).writeText(json.encodeToString(meta))
-                refreshDownloads()
+                metaMutex.withLock {
+                    writeMetaAtomically(metaFile(chapterId), meta)
+                    refreshDownloadsLocked()
+                }
             } catch (_: Exception) {
                 dir.deleteRecursively()
             } finally {
@@ -247,12 +273,16 @@ class OfflineDownloadManager(
     }
 
     suspend fun deleteChapter(chapterId: Int) = withContext(Dispatchers.IO) {
-        chapterDir(chapterId).deleteRecursively()
-        refreshDownloads()
+        metaMutex.withLock {
+            chapterDir(chapterId).deleteRecursively()
+            refreshDownloadsLocked()
+        }
     }
 
     suspend fun deleteAll() = withContext(Dispatchers.IO) {
-        rootDir.listFiles()?.forEach { it.deleteRecursively() }
-        refreshDownloads()
+        metaMutex.withLock {
+            rootDir.listFiles()?.forEach { it.deleteRecursively() }
+            refreshDownloadsLocked()
+        }
     }
 }

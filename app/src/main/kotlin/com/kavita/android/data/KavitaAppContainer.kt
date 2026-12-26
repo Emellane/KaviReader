@@ -19,8 +19,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class DashboardSnapshot(
     val libraries: List<LibraryDto>,
@@ -49,14 +52,39 @@ class KavitaAppContainer(context: Context) {
     @Volatile
     private var cachedApiKey: String = ""
 
+    @Volatile
+    private var cachedServerUrl: String = ""
+
+    @Volatile
+    private var cachedRemoteServerUrl: String = ""
+
+    private val sessionGeneration = AtomicInteger(0)
+
     init {
         appScope.launch {
             sessionStore.sessionFlow.collect { state ->
                 cachedToken = state.token
                 cachedApiKey = state.apiKey
+                cachedServerUrl = state.serverUrl
+                cachedRemoteServerUrl = state.remoteServerUrl
             }
         }
     }
+
+    private fun matchesOrigin(requestUrl: HttpUrl, configuredUrl: String): Boolean {
+        val base = configuredUrl.toHttpUrlOrNull() ?: return false
+        return requestUrl.scheme == base.scheme &&
+            requestUrl.host.equals(base.host, ignoreCase = true) &&
+            requestUrl.port == base.port
+    }
+
+    private fun isKavitaOrigin(url: HttpUrl): Boolean =
+        matchesOrigin(url, cachedServerUrl) || matchesOrigin(url, cachedRemoteServerUrl)
+
+    private val publicHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .dispatcher(
@@ -71,6 +99,9 @@ class KavitaAppContainer(context: Context) {
         .writeTimeout(30, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val original = chain.request()
+            if (!isKavitaOrigin(original.url)) {
+                return@addInterceptor chain.proceed(original)
+            }
             val builder = original.newBuilder()
             val token = cachedToken
             val apiKey = cachedApiKey
@@ -86,14 +117,31 @@ class KavitaAppContainer(context: Context) {
 
     val apiClient: KavitaApiClient = KavitaApiClient(httpClient, sessionStore)
 
-    val updateChecker: AppUpdateChecker = AppUpdateChecker(httpClient)
+    val updateChecker: AppUpdateChecker = AppUpdateChecker(publicHttpClient)
 
     val downloadManager: OfflineDownloadManager = OfflineDownloadManager(appContext, apiClient)
 
     @Volatile
     var dashboardCache: DashboardSnapshot? = null
+        private set
+
+    fun currentSessionGeneration(): Int = sessionGeneration.get()
+
+    fun invalidateDashboardCache() {
+        dashboardCache = null
+    }
+
+    fun storeDashboardCache(snapshot: DashboardSnapshot, expectedGeneration: Int): Boolean {
+        return if (sessionGeneration.get() == expectedGeneration) {
+            dashboardCache = snapshot
+            true
+        } else {
+            false
+        }
+    }
 
     fun clearSessionCaches() {
+        sessionGeneration.incrementAndGet()
         dashboardCache = null
     }
 

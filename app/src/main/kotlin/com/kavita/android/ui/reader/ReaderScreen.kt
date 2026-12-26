@@ -445,6 +445,7 @@ private fun ImageComicReaderView(
                     libraryId = info.libraryId
                 )
             )
+            if (synced) container.invalidateDashboardCache()
             container.downloadManager.updateLocalProgress(chapterId, page, markDirty = !synced)
         }
     }
@@ -1217,7 +1218,7 @@ private fun EpubReaderView(
         }.getOrElse { "<p>Erreur de chargement de la page EPUB : ${it.message}</p>" }
         isLoadingPage = false
         container.downloadManager.updateLocalProgress(chapterId, currentPage)
-        container.apiClient.saveProgress(
+        val synced = container.apiClient.saveProgress(
             ProgressDto(
                 volumeId = info.volumeId,
                 chapterId = chapterId,
@@ -1226,6 +1227,7 @@ private fun EpubReaderView(
                 libraryId = info.libraryId
             )
         )
+        if (synced) container.invalidateDashboardCache()
     }
 
     val styledHtml = remember(htmlContent, epubTheme, fontSize) {
@@ -1558,6 +1560,7 @@ private fun PdfReaderView(
                         libraryId = info.libraryId
                     )
                 )
+                if (synced) container.invalidateDashboardCache()
                 container.downloadManager.updateLocalProgress(chapterId, page, markDirty = !synced)
             }
     }
