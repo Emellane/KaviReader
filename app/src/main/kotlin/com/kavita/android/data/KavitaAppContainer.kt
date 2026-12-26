@@ -9,10 +9,13 @@ import com.kavita.android.data.api.KavitaApiClient
 import com.kavita.android.data.local.OfflineDownloadManager
 import com.kavita.android.data.local.SessionStore
 import com.kavita.android.data.model.BookmarkDto
+import com.kavita.android.data.model.ChapterDto
 import com.kavita.android.data.model.CollectionDto
 import com.kavita.android.data.model.LibraryDto
 import com.kavita.android.data.model.ReadingListDto
 import com.kavita.android.data.model.SeriesDto
+import com.kavita.android.data.model.SeriesMetadataDto
+import com.kavita.android.data.model.VolumeDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +37,18 @@ data class DashboardSnapshot(
     val collections: List<CollectionDto>,
     val readingLists: List<ReadingListDto>,
     val bookmarks: List<BookmarkDto>,
+    val fetchedAtMs: Long
+) {
+    fun isFresh(ttlMs: Long = 60_000L): Boolean =
+        (System.currentTimeMillis() - fetchedAtMs) < ttlMs
+}
+
+data class SeriesDetailSnapshot(
+    val series: SeriesDto,
+    val metadata: SeriesMetadataDto?,
+    val volumes: List<VolumeDto>,
+    val continueChapter: ChapterDto?,
+    val isWantToRead: Boolean,
     val fetchedAtMs: Long
 ) {
     fun isFresh(ttlMs: Long = 60_000L): Boolean =
@@ -125,10 +140,32 @@ class KavitaAppContainer(context: Context) {
     var dashboardCache: DashboardSnapshot? = null
         private set
 
+    private val seriesDetailCacheLock = Any()
+    private val seriesDetailCache = object : LinkedHashMap<Int, SeriesDetailSnapshot>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, SeriesDetailSnapshot>?): Boolean =
+            size > 25
+    }
+
     fun currentSessionGeneration(): Int = sessionGeneration.get()
 
     fun invalidateDashboardCache() {
         dashboardCache = null
+    }
+
+    fun getSeriesDetailCache(seriesId: Int): SeriesDetailSnapshot? = synchronized(seriesDetailCacheLock) {
+        seriesDetailCache[seriesId]
+    }
+
+    fun storeSeriesDetailCache(seriesId: Int, snapshot: SeriesDetailSnapshot, expectedGeneration: Int): Boolean {
+        if (sessionGeneration.get() != expectedGeneration) return false
+        synchronized(seriesDetailCacheLock) {
+            seriesDetailCache[seriesId] = snapshot
+        }
+        return true
+    }
+
+    fun invalidateSeriesDetailCache(seriesId: Int) = synchronized(seriesDetailCacheLock) {
+        seriesDetailCache.remove(seriesId)
     }
 
     fun storeDashboardCache(snapshot: DashboardSnapshot, expectedGeneration: Int): Boolean {
@@ -143,6 +180,9 @@ class KavitaAppContainer(context: Context) {
     fun clearSessionCaches() {
         sessionGeneration.incrementAndGet()
         dashboardCache = null
+        synchronized(seriesDetailCacheLock) {
+            seriesDetailCache.clear()
+        }
     }
 
     val imageLoader: ImageLoader = ImageLoader.Builder(appContext)

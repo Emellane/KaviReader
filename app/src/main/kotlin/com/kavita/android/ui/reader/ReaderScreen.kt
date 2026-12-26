@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.util.LruCache
 import android.view.WindowManager
 import android.webkit.WebView
 import androidx.compose.animation.AnimatedVisibility
@@ -259,6 +260,7 @@ fun ReaderScreen(
     var initialPage by remember { mutableIntStateOf(0) }
     var prevChapterId by remember { mutableStateOf<Int?>(null) }
     var nextChapterId by remember { mutableStateOf<Int?>(null) }
+    var initialOfflinePages by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var isOfflineMode by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -270,7 +272,13 @@ fun ReaderScreen(
         nextChapterId = null
         isOfflineMode = false
 
+        container.downloadManager.awaitInitialized()
         val offlineMeta = container.downloadManager.getDownloadedMeta(activeChapterId)
+        initialOfflinePages = if (offlineMeta != null) {
+            container.downloadManager.getOfflineImagePages(activeChapterId)
+        } else {
+            emptySet()
+        }
         val onlineAttempt = runCatching {
             coroutineScope {
                 val infoDeferred = async { container.apiClient.getChapterInfo(activeChapterId) }
@@ -286,8 +294,12 @@ fun ReaderScreen(
             chapterInfo = info
             val maxPage = (info.pages - 1).coerceAtLeast(0)
             initialPage = progress.pageNum.coerceIn(0, maxPage)
-            prevChapterId = container.apiClient.getPrevChapter(info.seriesId, info.volumeId, activeChapterId)
-            nextChapterId = container.apiClient.getNextChapter(info.seriesId, info.volumeId, activeChapterId)
+            coroutineScope {
+                val prevDeferred = async { container.apiClient.getPrevChapter(info.seriesId, info.volumeId, activeChapterId) }
+                val nextDeferred = async { container.apiClient.getNextChapter(info.seriesId, info.volumeId, activeChapterId) }
+                prevChapterId = prevDeferred.await()
+                nextChapterId = nextDeferred.await()
+            }
         } else if (offlineMeta != null) {
             isOfflineMode = true
             chapterInfo = ChapterInfoDto(
@@ -364,6 +376,7 @@ fun ReaderScreen(
                             chapterId = activeChapterId,
                             info = info,
                             initialPage = initialPage,
+                            initialOfflinePages = initialOfflinePages,
                             prevChapterId = prevChapterId,
                             nextChapterId = nextChapterId,
                             onSelectChapter = { activeChapterId = it },
@@ -383,6 +396,7 @@ private fun ImageComicReaderView(
     chapterId: Int,
     info: ChapterInfoDto,
     initialPage: Int,
+    initialOfflinePages: Set<Int>,
     prevChapterId: Int?,
     nextChapterId: Int?,
     onSelectChapter: (Int) -> Unit,
@@ -405,12 +419,18 @@ private fun ImageComicReaderView(
     var autoScrollEnabled by remember { mutableStateOf(false) }
     var autoScrollSpeed by remember { mutableIntStateOf(1) } // 1, 2, 3
     var currentPage by remember { mutableIntStateOf(initialPage.coerceIn(0, totalPages - 1)) }
+    val offlinePages = initialOfflinePages
 
     LaunchedEffect(chapterId) {
-        bookmarkedPages = container.apiClient.getChapterBookmarks(chapterId).map { it.page }.toSet()
-        pageAspectRatios = container.apiClient.getFileDimensions(chapterId)
-            .filter { it.width > 0 && it.height > 0 }
-            .associate { it.pageNumber to (it.width.toFloat() / it.height.toFloat()).coerceIn(0.3f, 3.0f) }
+        coroutineScope {
+            val bookmarksDeferred = async { container.apiClient.getChapterBookmarks(chapterId) }
+            val dimsDeferred = async { container.apiClient.getFileDimensions(chapterId) }
+
+            bookmarkedPages = bookmarksDeferred.await().map { it.page }.toSet()
+            pageAspectRatios = dimsDeferred.await()
+                .filter { it.width > 0 && it.height > 0 }
+                .associate { it.pageNumber to (it.width.toFloat() / it.height.toFloat()).coerceIn(0.3f, 3.0f) }
+        }
     }
 
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -424,13 +444,16 @@ private fun ImageComicReaderView(
     )
 
     fun pageModel(page: Int): Any {
-        val localFile = container.downloadManager.getOfflineImageFile(chapterId, page)
-        return localFile ?: container.apiClient.readerImageUrl(
-            session.serverUrl,
-            session.apiKey,
-            chapterId,
-            page
-        )
+        return if (page in offlinePages) {
+            container.downloadManager.offlineImageFileHandle(chapterId, page)
+        } else {
+            container.apiClient.readerImageUrl(
+                session.serverUrl,
+                session.apiKey,
+                chapterId,
+                page
+            )
+        }
     }
 
     fun savePage(page: Int) {
@@ -445,17 +468,21 @@ private fun ImageComicReaderView(
                     libraryId = info.libraryId
                 )
             )
-            if (synced) container.invalidateDashboardCache()
+            if (synced) {
+                container.invalidateDashboardCache()
+                container.invalidateSeriesDetailCache(info.seriesId)
+            }
             container.downloadManager.updateLocalProgress(chapterId, page, markDirty = !synced)
         }
     }
 
-    // Prefetch next 2 pages when online
-    LaunchedEffect(currentPage, session.serverUrl, session.apiKey) {
+    // Prefetch next 2 pages when online using mode-aligned RGB_565 size
+    LaunchedEffect(currentPage, readerMode, session.serverUrl, session.apiKey, offlinePages) {
         if (session.serverUrl.isNotBlank()) {
+            val (prefetchW, prefetchH) = if (readerMode == ReaderMode.WEBTOON) 1080 to 1800 else 1600 to 2400
             for (ahead in 1..2) {
                 val nextPage = currentPage + ahead
-                if (nextPage < totalPages && container.downloadManager.getOfflineImageFile(chapterId, nextPage) == null) {
+                if (nextPage < totalPages && nextPage !in offlinePages) {
                     val url = container.apiClient.readerImageUrl(
                         session.serverUrl,
                         session.apiKey,
@@ -465,9 +492,12 @@ private fun ImageComicReaderView(
                     container.imageLoader.enqueue(
                         ImageRequest.Builder(context)
                             .data(url)
-                            .size(1600, 2400)
+                            .size(prefetchW, prefetchH)
                             .precision(Precision.INEXACT)
-                            .memoryCachePolicy(CachePolicy.DISABLED)
+                            .allowRgb565(true)
+                            .crossfade(false)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
                             .build()
                     )
                 }
@@ -1227,7 +1257,10 @@ private fun EpubReaderView(
                 libraryId = info.libraryId
             )
         )
-        if (synced) container.invalidateDashboardCache()
+        if (synced) {
+            container.invalidateDashboardCache()
+            container.invalidateSeriesDetailCache(info.seriesId)
+        }
     }
 
     val styledHtml = remember(htmlContent, epubTheme, fontSize) {
@@ -1518,8 +1551,15 @@ private fun PdfReaderView(
         val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
         Pair(pfd, PdfRenderer(pfd))
     }
-    DisposableEffect(rendererHolder) {
+    val pdfBitmapCache = remember(pdfFile) {
+        object : LruCache<Int, Bitmap>(24 * 1024) { // 24 MiB cap
+            override fun sizeOf(key: Int, value: Bitmap): Int =
+                (value.allocationByteCount / 1024).coerceAtLeast(1)
+        }
+    }
+    DisposableEffect(rendererHolder, pdfBitmapCache) {
         onDispose {
+            pdfBitmapCache.evictAll()
             runCatching { rendererHolder.second.close() }
             runCatching { rendererHolder.first.close() }
         }
@@ -1560,7 +1600,10 @@ private fun PdfReaderView(
                         libraryId = info.libraryId
                     )
                 )
-                if (synced) container.invalidateDashboardCache()
+                if (synced) {
+                    container.invalidateDashboardCache()
+                    container.invalidateSeriesDetailCache(info.seriesId)
+                }
                 container.downloadManager.updateLocalProgress(chapterId, page, markDirty = !synced)
             }
     }
@@ -1569,6 +1612,7 @@ private fun PdfReaderView(
         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { pageIndex ->
             PdfPageBitmapView(
                 pdfRenderer = pdfRenderer,
+                bitmapCache = pdfBitmapCache,
                 pageIndex = pageIndex,
                 onTapZone = { zone ->
                     when (zone) {
@@ -1627,23 +1671,29 @@ private fun PdfReaderView(
 @Composable
 private fun PdfPageBitmapView(
     pdfRenderer: PdfRenderer,
+    bitmapCache: LruCache<Int, Bitmap>,
     pageIndex: Int,
     onTapZone: (TapZone) -> Unit
 ) {
-    var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
+    var bitmap by remember(pageIndex, bitmapCache) { mutableStateOf(bitmapCache.get(pageIndex)) }
 
-    LaunchedEffect(pageIndex) {
+    LaunchedEffect(pageIndex, bitmapCache) {
+        bitmapCache.get(pageIndex)?.let { cached ->
+            bitmap = cached
+            return@LaunchedEffect
+        }
         bitmap = withContext(Dispatchers.IO) {
             synchronized(pdfRenderer) {
                 pdfRenderer.openPage(pageIndex).use { page ->
-                    val renderScale = 1.5f
-                    val bmp = Bitmap.createBitmap(
-                        (page.width * renderScale).toInt().coerceAtLeast(1),
-                        (page.height * renderScale).toInt().coerceAtLeast(1),
-                        Bitmap.Config.RGB_565
-                    )
+                    val rawW = (page.width * 1.5f).coerceAtLeast(1f)
+                    val rawH = (page.height * 1.5f).coerceAtLeast(1f)
+                    val clampScale = minOf(1f, 2048f / maxOf(rawW, rawH))
+                    val targetW = (rawW * clampScale).toInt().coerceAtLeast(1)
+                    val targetH = (rawH * clampScale).toInt().coerceAtLeast(1)
+                    val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
                     bmp.eraseColor(AndroidColor.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmapCache.put(pageIndex, bmp)
                     bmp
                 }
             }

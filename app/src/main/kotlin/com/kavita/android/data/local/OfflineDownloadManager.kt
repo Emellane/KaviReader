@@ -6,6 +6,7 @@ import com.kavita.android.data.model.BookChapterItemDto
 import com.kavita.android.data.model.ChapterDto
 import com.kavita.android.data.model.DownloadedChapterMeta
 import com.kavita.android.data.model.ProgressDto
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +39,12 @@ class OfflineDownloadManager(
         encodeDefaults = true
     }
     private val metaMutex = Mutex()
+    private val chapterSemaphore = Semaphore(2)
+    private val initialized = CompletableDeferred<Unit>()
+    private val chapterSizes = mutableMapOf<Int, Long>()
+
+    @Volatile
+    private var downloadsById: Map<Int, DownloadedChapterMeta> = emptyMap()
 
     private val _downloads = MutableStateFlow<List<DownloadedChapterMeta>>(emptyList())
     val downloads: StateFlow<List<DownloadedChapterMeta>> = _downloads.asStateFlow()
@@ -52,8 +59,21 @@ class OfflineDownloadManager(
         refreshDownloads()
     }
 
+    suspend fun awaitInitialized() {
+        initialized.await()
+    }
+
     private fun chapterDir(chapterId: Int): File = File(rootDir, "chapter_$chapterId")
     private fun metaFile(chapterId: Int): File = File(chapterDir(chapterId), "meta.json")
+
+    private fun directorySize(dir: File): Long =
+        if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    private fun publishDownloadsLocked(list: List<DownloadedChapterMeta>) {
+        val sorted = list.sortedByDescending { it.downloadedAt }
+        _downloads.value = sorted
+        downloadsById = sorted.associateBy { it.chapterId }
+    }
 
     private fun readMeta(file: File): DownloadedChapterMeta? =
         if (!file.exists()) null
@@ -70,13 +90,25 @@ class OfflineDownloadManager(
     }
 
     private fun refreshDownloadsLocked() {
-        val list = rootDir.listFiles()
+        val list = mutableListOf<DownloadedChapterMeta>()
+        val sizes = mutableMapOf<Int, Long>()
+        var total = 0L
+        rootDir.listFiles()
             ?.filter { it.isDirectory && it.name.startsWith("chapter_") }
-            ?.mapNotNull { dir -> readMeta(File(dir, "meta.json")) }
-            ?.sortedByDescending { it.downloadedAt }
-            ?: emptyList()
-        _downloads.value = list
-        _storageBytes.value = rootDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            ?.forEach { dir ->
+                val meta = readMeta(File(dir, "meta.json"))
+                val dirSize = directorySize(dir)
+                total += dirSize
+                if (meta != null) {
+                    list.add(meta)
+                    sizes[meta.chapterId] = dirSize
+                }
+            }
+        chapterSizes.clear()
+        chapterSizes.putAll(sizes)
+        publishDownloadsLocked(list)
+        _storageBytes.value = total
+        if (!initialized.isCompleted) initialized.complete(Unit)
     }
 
     fun refreshDownloads() {
@@ -86,15 +118,25 @@ class OfflineDownloadManager(
     }
 
     fun getDownloadedMeta(chapterId: Int): DownloadedChapterMeta? =
-        _downloads.value.firstOrNull { it.chapterId == chapterId }
-            ?: readMeta(metaFile(chapterId))
+        downloadsById[chapterId]
 
     fun isDownloaded(chapterId: Int): Boolean =
-        _downloads.value.any { it.chapterId == chapterId } || metaFile(chapterId).exists()
+        downloadsById.containsKey(chapterId)
 
-    fun getOfflineImageFile(chapterId: Int, page: Int): File? {
-        val f = File(chapterDir(chapterId), "page_$page.img")
-        return if (f.exists() && f.length() > 0L) f else null
+    fun offlineImageFileHandle(chapterId: Int, page: Int): File =
+        File(chapterDir(chapterId), "page_$page.img")
+
+    suspend fun getOfflineImagePages(chapterId: Int): Set<Int> = withContext(Dispatchers.IO) {
+        val dir = chapterDir(chapterId)
+        val files = dir.listFiles() ?: return@withContext emptySet()
+        buildSet {
+            for (f in files) {
+                val name = f.name
+                if (name.startsWith("page_") && name.endsWith(".img") && f.length() > 0L) {
+                    name.removePrefix("page_").removeSuffix(".img").toIntOrNull()?.let { add(it) }
+                }
+            }
+        }
     }
 
     suspend fun getOfflineEpubHtml(chapterId: Int, page: Int): String? = withContext(Dispatchers.IO) {
@@ -108,9 +150,9 @@ class OfflineDownloadManager(
         runCatching { json.decodeFromString<List<BookChapterItemDto>>(f.readText()) }.getOrDefault(emptyList())
     }
 
-    fun getOfflinePdfFile(chapterId: Int): File? {
+    suspend fun getOfflinePdfFile(chapterId: Int): File? = withContext(Dispatchers.IO) {
         val f = File(chapterDir(chapterId), "book.pdf")
-        return if (f.exists() && f.length() > 0L) f else null
+        if (f.exists() && f.length() > 0L) f else null
     }
 
     fun updateLocalProgress(chapterId: Int, page: Int, markDirty: Boolean = false) {
@@ -124,9 +166,8 @@ class OfflineDownloadManager(
                         dirtyProgress = current.dirtyProgress || markDirty
                     )
                     writeMetaAtomically(mf, updated)
-                    _downloads.update { list ->
-                        list.map { if (it.chapterId == chapterId) updated else it }
-                    }
+                    val nextList = _downloads.value.map { if (it.chapterId == chapterId) updated else it }
+                    publishDownloadsLocked(nextList)
                 }
             }
         }
@@ -154,9 +195,8 @@ class OfflineDownloadManager(
                         if (latest.lastPageRead == meta.lastPageRead) {
                             val cleaned = latest.copy(dirtyProgress = false)
                             writeMetaAtomically(mf, cleaned)
-                            _downloads.update { list ->
-                                list.map { if (it.chapterId == meta.chapterId) cleaned else it }
-                            }
+                            val nextList = _downloads.value.map { if (it.chapterId == meta.chapterId) cleaned else it }
+                            publishDownloadsLocked(nextList)
                             synced += 1
                         }
                     }
@@ -213,76 +253,87 @@ class OfflineDownloadManager(
     ) {
         if (_activeProgress.value.containsKey(chapterId)) return
         scope.launch {
-            _activeProgress.update { it + (chapterId to 0.01f) }
-            val dir = chapterDir(chapterId)
-            try {
-                dir.mkdirs()
-                val info = apiClient.getChapterInfo(chapterId)
-                val progress = apiClient.getProgress(chapterId)
-                val format = info.seriesFormat.takeIf { it in 0..4 } ?: fallbackFormat
-                val totalPages = info.pages.coerceAtLeast(1)
+            chapterSemaphore.withPermit {
+                _activeProgress.update { it + (chapterId to 0.01f) }
+                val dir = chapterDir(chapterId)
+                try {
+                    dir.mkdirs()
+                    val info = apiClient.getChapterInfo(chapterId)
+                    val progress = apiClient.getProgress(chapterId)
+                    val format = info.seriesFormat.takeIf { it in 0..4 } ?: fallbackFormat
+                    val totalPages = info.pages.coerceAtLeast(1)
 
-                when (format) {
-                    4 -> {
-                        // PDF
-                        _activeProgress.update { it + (chapterId to 0.25f) }
-                        apiClient.downloadPdfToFile(chapterId, File(dir, "book.pdf"))
-                        _activeProgress.update { it + (chapterId to 0.95f) }
-                    }
+                    when (format) {
+                        4 -> {
+                            // PDF
+                            _activeProgress.update { it + (chapterId to 0.25f) }
+                            apiClient.downloadPdfToFile(chapterId, File(dir, "book.pdf"))
+                            _activeProgress.update { it + (chapterId to 0.95f) }
+                        }
 
-                    3 -> {
-                        // EPUB
-                        val toc = apiClient.getBookChapters(chapterId)
-                        File(dir, "toc.json").writeText(json.encodeToString(toc))
-                        downloadPagesInParallel(chapterId, totalPages, concurrency = 3) { page ->
-                            val html = apiClient.getBookPageHtml(chapterId, page)
-                            File(dir, "page_$page.html").writeText(html)
+                        3 -> {
+                            // EPUB
+                            val toc = apiClient.getBookChapters(chapterId)
+                            File(dir, "toc.json").writeText(json.encodeToString(toc))
+                            downloadPagesInParallel(chapterId, totalPages, concurrency = 3) { page ->
+                                val html = apiClient.getBookPageHtml(chapterId, page)
+                                File(dir, "page_$page.html").writeText(html)
+                            }
+                        }
+
+                        else -> {
+                            // Images / Manga / CBZ / CBR
+                            downloadPagesInParallel(chapterId, totalPages, concurrency = 4) { page ->
+                                apiClient.downloadReaderImageToFile(chapterId, page, File(dir, "page_$page.img"))
+                            }
                         }
                     }
 
-                    else -> {
-                        // Images / Manga / CBZ / CBR
-                        downloadPagesInParallel(chapterId, totalPages, concurrency = 4) { page ->
-                            apiClient.downloadReaderImageToFile(chapterId, page, File(dir, "page_$page.img"))
-                        }
+                    val meta = DownloadedChapterMeta(
+                        chapterId = chapterId,
+                        seriesId = info.seriesId,
+                        volumeId = info.volumeId,
+                        libraryId = info.libraryId,
+                        seriesName = info.seriesName.ifBlank { fallbackSeriesName },
+                        chapterTitle = info.chapterTitle.ifBlank { fallbackChapterTitle },
+                        format = format,
+                        totalPages = totalPages,
+                        lastPageRead = progress.pageNum.coerceIn(0, (totalPages - 1).coerceAtLeast(0)),
+                        downloadedAt = System.currentTimeMillis()
+                    )
+                    metaMutex.withLock {
+                        writeMetaAtomically(metaFile(chapterId), meta)
+                        val newSize = directorySize(dir)
+                        val oldSize = chapterSizes.put(chapterId, newSize) ?: 0L
+                        val updatedList = _downloads.value.filterNot { it.chapterId == chapterId } + meta
+                        publishDownloadsLocked(updatedList)
+                        _storageBytes.value = (_storageBytes.value - oldSize + newSize).coerceAtLeast(0L)
                     }
+                } catch (_: Exception) {
+                    dir.deleteRecursively()
+                } finally {
+                    _activeProgress.update { it - chapterId }
                 }
-
-                val meta = DownloadedChapterMeta(
-                    chapterId = chapterId,
-                    seriesId = info.seriesId,
-                    volumeId = info.volumeId,
-                    libraryId = info.libraryId,
-                    seriesName = info.seriesName.ifBlank { fallbackSeriesName },
-                    chapterTitle = info.chapterTitle.ifBlank { fallbackChapterTitle },
-                    format = format,
-                    totalPages = totalPages,
-                    lastPageRead = progress.pageNum.coerceIn(0, (totalPages - 1).coerceAtLeast(0)),
-                    downloadedAt = System.currentTimeMillis()
-                )
-                metaMutex.withLock {
-                    writeMetaAtomically(metaFile(chapterId), meta)
-                    refreshDownloadsLocked()
-                }
-            } catch (_: Exception) {
-                dir.deleteRecursively()
-            } finally {
-                _activeProgress.update { it - chapterId }
             }
         }
     }
 
     suspend fun deleteChapter(chapterId: Int) = withContext(Dispatchers.IO) {
         metaMutex.withLock {
-            chapterDir(chapterId).deleteRecursively()
-            refreshDownloadsLocked()
+            val dir = chapterDir(chapterId)
+            val removedBytes = chapterSizes.remove(chapterId) ?: directorySize(dir)
+            dir.deleteRecursively()
+            publishDownloadsLocked(_downloads.value.filterNot { it.chapterId == chapterId })
+            _storageBytes.value = (_storageBytes.value - removedBytes).coerceAtLeast(0L)
         }
     }
 
     suspend fun deleteAll() = withContext(Dispatchers.IO) {
         metaMutex.withLock {
             rootDir.listFiles()?.forEach { it.deleteRecursively() }
-            refreshDownloadsLocked()
+            chapterSizes.clear()
+            publishDownloadsLocked(emptyList())
+            _storageBytes.value = 0L
         }
     }
 }

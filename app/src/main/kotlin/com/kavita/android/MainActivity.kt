@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        container = KavitaAppContainer(applicationContext)
+        container = (application as KavitaApplication).container
         enableEdgeToEdge()
         setContent {
             val session by container.sessionStore.sessionFlow.collectAsState(initial = SessionState())

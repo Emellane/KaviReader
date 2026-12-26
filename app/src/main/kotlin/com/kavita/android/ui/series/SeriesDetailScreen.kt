@@ -69,6 +69,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import com.kavita.android.data.KavitaAppContainer
+import com.kavita.android.data.SeriesDetailSnapshot
 import com.kavita.android.data.model.ChapterDto
 import com.kavita.android.data.model.SeriesDto
 import com.kavita.android.data.model.SeriesMetadataDto
@@ -101,7 +102,22 @@ fun SeriesDetailScreen(
 
     val downloadedIds = remember(downloadedList) { downloadedList.map { it.chapterId }.toSet() }
 
-    fun loadDetails(silent: Boolean = false) {
+    fun applySnapshot(snapshot: SeriesDetailSnapshot) {
+        series = snapshot.series
+        metadata = snapshot.metadata
+        volumes = snapshot.volumes
+        continueChapter = snapshot.continueChapter
+        isWantToRead = snapshot.isWantToRead
+    }
+
+    fun loadDetails(silent: Boolean = false, forceRefresh: Boolean = false) {
+        val cached = container.getSeriesDetailCache(seriesId)
+        if (!forceRefresh && cached != null && cached.isFresh()) {
+            applySnapshot(cached)
+            isLoading = false
+            return
+        }
+        val requestGeneration = container.currentSessionGeneration()
         scope.launch {
             if (!silent) isLoading = true
             errorMessage = null
@@ -113,24 +129,34 @@ fun SeriesDetailScreen(
                     val continueDeferred = async { container.apiClient.getContinuePoint(seriesId) }
                     val wtrDeferred = async { container.apiClient.isSeriesWantToRead(seriesId) }
 
-                    series = seriesDeferred.await()
-                    metadata = metaDeferred.await()
-                    volumes = volumesDeferred.await()
-                    continueChapter = continueDeferred.await()
-                    isWantToRead = wtrDeferred.await()
+                    val snapshot = SeriesDetailSnapshot(
+                        series = seriesDeferred.await(),
+                        metadata = metaDeferred.await(),
+                        volumes = volumesDeferred.await(),
+                        continueChapter = continueDeferred.await(),
+                        isWantToRead = wtrDeferred.await(),
+                        fetchedAtMs = System.currentTimeMillis()
+                    )
+                    if (container.storeSeriesDetailCache(seriesId, snapshot, requestGeneration)) {
+                        applySnapshot(snapshot)
+                    }
                 }
             }.onFailure { err ->
-                if (!silent) errorMessage = err.message ?: "Impossible de charger la série."
+                if (!silent && container.currentSessionGeneration() == requestGeneration) {
+                    errorMessage = err.message ?: "Impossible de charger la série."
+                }
             }
-            isLoading = false
+            if (container.currentSessionGeneration() == requestGeneration) {
+                isLoading = false
+            }
         }
     }
 
-    LaunchedEffect(seriesId) { loadDetails(silent = false) }
+    LaunchedEffect(seriesId) { loadDetails(silent = false, forceRefresh = false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (!isLoading) {
-            loadDetails(silent = true)
+            loadDetails(silent = true, forceRefresh = false)
         }
     }
 
@@ -187,6 +213,7 @@ fun SeriesDetailScreen(
                                         isWantToRead = true
                                     }
                                     container.invalidateDashboardCache()
+                                    container.invalidateSeriesDetailCache(seriesId)
                                 }
                             }
                         }) {
@@ -205,7 +232,8 @@ fun SeriesDetailScreen(
                                         container.apiClient.markSeriesRead(seriesId)
                                     }
                                     container.invalidateDashboardCache()
-                                    loadDetails(silent = true)
+                                    container.invalidateSeriesDetailCache(seriesId)
+                                    loadDetails(silent = true, forceRefresh = true)
                                 }
                             }
                         }) {
@@ -240,7 +268,7 @@ fun SeriesDetailScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(errorMessage!!, color = MaterialTheme.colorScheme.error)
                         Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(onClick = { loadDetails(silent = false) }) { Text("Réessayer") }
+                        OutlinedButton(onClick = { loadDetails(silent = false, forceRefresh = true) }) { Text("Réessayer") }
                     }
                 }
             }
