@@ -671,7 +671,7 @@ private fun ImageComicReaderView(
                                         val overflowY = desiredY - clampedY
                                         webtoonOffsetY = clampedY
                                         if (overflowY != 0f) {
-                                            scope.launch { listState.scrollBy(-overflowY / webtoonScale) }
+                                            listState.dispatchRawDelta(-overflowY / webtoonScale)
                                         }
                                         event.changes.forEach { it.consume() }
                                     }
@@ -1387,33 +1387,34 @@ private fun EpubReaderView(
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = false
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.loadWithOverviewMode = true
+                        settings.useWideViewPort = false
+                        setBackgroundColor(AndroidColor.parseColor(epubTheme.bgHex))
+                    }
+                },
+                update = { webView ->
+                    if (htmlContent != null && webView.tag != styledHtml) {
+                        webView.tag = styledHtml
+                        webView.setBackgroundColor(AndroidColor.parseColor(epubTheme.bgHex))
+                        webView.loadDataWithBaseURL(
+                            "${container.apiClient.effectiveBaseUrl(session.serverUrl)}/",
+                            styledHtml,
+                            "text/html",
+                            "UTF-8",
+                            null
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
             if (isLoadingPage) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-            } else {
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = false
-                            settings.loadWithOverviewMode = true
-                            settings.useWideViewPort = false
-                            setBackgroundColor(AndroidColor.parseColor(epubTheme.bgHex))
-                        }
-                    },
-                    update = { webView ->
-                        if (webView.tag != styledHtml) {
-                            webView.tag = styledHtml
-                            webView.setBackgroundColor(AndroidColor.parseColor(epubTheme.bgHex))
-                            webView.loadDataWithBaseURL(
-                                "${container.apiClient.effectiveBaseUrl(session.serverUrl)}/",
-                                styledHtml,
-                                "text/html",
-                                "UTF-8",
-                                null
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
             }
         }
 
@@ -1777,20 +1778,23 @@ private fun PdfPageBitmapView(
             return@LaunchedEffect
         }
         bitmap = withContext(Dispatchers.IO) {
-            synchronized(pdfRenderer) {
-                pdfRenderer.openPage(pageIndex).use { page ->
-                    val rawW = (page.width * 1.5f).coerceAtLeast(1f)
-                    val rawH = (page.height * 1.5f).coerceAtLeast(1f)
-                    val clampScale = minOf(1f, 2048f / maxOf(rawW, rawH))
-                    val targetW = (rawW * clampScale).toInt().coerceAtLeast(1)
-                    val targetH = (rawH * clampScale).toInt().coerceAtLeast(1)
-                    val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
-                    bmp.eraseColor(AndroidColor.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bitmapCache.put(pageIndex, bmp)
-                    bmp
+            runCatching {
+                synchronized(pdfRenderer) {
+                    if (pageIndex < 0 || pageIndex >= pdfRenderer.pageCount) return@synchronized null
+                    pdfRenderer.openPage(pageIndex).use { page ->
+                        val rawW = (page.width * 1.5f).coerceAtLeast(1f)
+                        val rawH = (page.height * 1.5f).coerceAtLeast(1f)
+                        val clampScale = minOf(1f, 2048f / maxOf(rawW, rawH))
+                        val targetW = (rawW * clampScale).toInt().coerceAtLeast(1)
+                        val targetH = (rawH * clampScale).toInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
+                        bmp.eraseColor(AndroidColor.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmapCache.put(pageIndex, bmp)
+                        bmp
+                    }
                 }
-            }
+            }.getOrNull()
         }
     }
 

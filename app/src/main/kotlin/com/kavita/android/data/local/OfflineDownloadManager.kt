@@ -101,12 +101,17 @@ class OfflineDownloadManager(
             ?.filter { it.isDirectory && it.name.startsWith("chapter_") }
             ?.forEach { dir ->
                 val meta = readMeta(File(dir, "meta.json"))
+                if (meta == null) {
+                    val cid = dir.name.removePrefix("chapter_").toIntOrNull()
+                    if (cid == null || !_activeProgress.value.containsKey(cid)) {
+                        dir.deleteRecursively()
+                    }
+                    return@forEach
+                }
                 val dirSize = directorySize(dir)
                 total += dirSize
-                if (meta != null) {
-                    list.add(meta)
-                    sizes[meta.chapterId] = dirSize
-                }
+                list.add(meta)
+                sizes[meta.chapterId] = dirSize
             }
         chapterSizes.clear()
         chapterSizes.putAll(sizes)
