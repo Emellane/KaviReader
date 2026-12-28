@@ -385,10 +385,23 @@ class KavitaApiClient(
                     }
                     val body = response.body ?: throw IOException("Réponse vide")
                     destFile.parentFile?.mkdirs()
-                    body.byteStream().use { input ->
-                        destFile.outputStream().use { output ->
-                            input.copyTo(output)
+                    val partFile = File(destFile.parentFile, "${destFile.name}.part")
+                    try {
+                        body.byteStream().use { input ->
+                            partFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
                         }
+                        if (destFile.exists() && !destFile.delete()) {
+                            partFile.copyTo(destFile, overwrite = true)
+                            partFile.delete()
+                        } else if (!partFile.renameTo(destFile)) {
+                            partFile.copyTo(destFile, overwrite = true)
+                            partFile.delete()
+                        }
+                    } catch (e: Throwable) {
+                        partFile.delete()
+                        throw e
                     }
                     activeBaseUrl = base
                     return@withContext destFile

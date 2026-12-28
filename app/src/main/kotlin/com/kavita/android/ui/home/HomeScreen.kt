@@ -150,8 +150,9 @@ fun HomeScreen(
             if (!silent) isLoading = true else isRefreshing = true
             errorMessage = null
             runCatching {
+                // Flush pending offline progress BEFORE fetching dashboard so Kavita returns up-to-date state
+                runCatching { container.downloadManager.syncPendingProgress() }
                 coroutineScope {
-                    val syncDeferred = async { runCatching { container.downloadManager.syncPendingProgress() } }
                     val libsDeferred = async { container.apiClient.getLibraries() }
                     val onDeckDeferred = async { runCatching { container.apiClient.getOnDeck() }.getOrDefault(emptyList()) }
                     val recentDeferred = async { runCatching { container.apiClient.getRecentlyAdded() }.getOrDefault(emptyList()) }
@@ -161,7 +162,6 @@ fun HomeScreen(
                     val rlDeferred = async { container.apiClient.getReadingLists() }
                     val bmDeferred = async { container.apiClient.getAllBookmarks() }
 
-                    syncDeferred.await()
                     val snapshot = DashboardSnapshot(
                         libraries = libsDeferred.await(),
                         onDeck = onDeckDeferred.await(),

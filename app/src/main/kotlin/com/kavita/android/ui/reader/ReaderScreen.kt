@@ -83,6 +83,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -456,8 +457,12 @@ private fun ImageComicReaderView(
         }
     }
 
+    var lastFlushedPage by remember(chapterId) { mutableIntStateOf(initialPage.coerceIn(0, totalPages - 1)) }
+    val latestPageState by rememberUpdatedState(currentPage)
+
     fun savePage(page: Int) {
         currentPage = page
+        lastFlushedPage = page
         scope.launch {
             val synced = container.apiClient.saveProgress(
                 ProgressDto(
@@ -473,6 +478,22 @@ private fun ImageComicReaderView(
                 container.invalidateSeriesDetailCache(info.seriesId)
             }
             container.downloadManager.updateLocalProgress(chapterId, page, markDirty = !synced)
+        }
+    }
+
+    DisposableEffect(chapterId) {
+        onDispose {
+            if (latestPageState != lastFlushedPage) {
+                container.flushProgressAsync(
+                    ProgressDto(
+                        volumeId = info.volumeId,
+                        chapterId = chapterId,
+                        pageNum = latestPageState,
+                        seriesId = info.seriesId,
+                        libraryId = info.libraryId
+                    )
+                )
+            }
         }
     }
 
@@ -511,6 +532,10 @@ private fun ImageComicReaderView(
 
     LaunchedEffect(pagerState, readerMode, isDualPage) {
         if (readerMode != ReaderMode.WEBTOON) {
+            val targetSpread = if (isDualPage) (currentPage / 2).coerceIn(0, spreadCount - 1) else currentPage.coerceIn(0, spreadCount - 1)
+            if (pagerState.currentPage != targetSpread) {
+                pagerState.scrollToPage(targetSpread)
+            }
             snapshotFlow { pagerState.currentPage }
                 .distinctUntilChanged()
                 .collectLatest { spreadIdx ->
@@ -524,6 +549,10 @@ private fun ImageComicReaderView(
 
     LaunchedEffect(listState, readerMode) {
         if (readerMode == ReaderMode.WEBTOON) {
+            val targetPage = currentPage.coerceIn(0, totalPages - 1)
+            if (listState.firstVisibleItemIndex != targetPage) {
+                listState.scrollToItem(targetPage)
+            }
             snapshotFlow { listState.firstVisibleItemIndex }
                 .distinctUntilChanged()
                 .collectLatest { page ->
@@ -714,6 +743,7 @@ private fun ImageComicReaderView(
             }
         } else {
             val isRtl = readerMode == ReaderMode.PAGED_RTL
+            val currentIsRtl by rememberUpdatedState(isRtl)
             HorizontalPager(
                 state = pagerState,
                 reverseLayout = isRtl,
@@ -728,13 +758,13 @@ private fun ImageComicReaderView(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .pointerInput(Unit) {
+                            .pointerInput(readerMode, isDualPage) {
                                 detectTapGestures(
                                     onTap = { tapOffset ->
                                         val w = size.width.toFloat().coerceAtLeast(1f)
                                         when {
-                                            tapOffset.x < w * 0.28f -> navigateRelative(if (isRtl) +1 else -1)
-                                            tapOffset.x > w * 0.72f -> navigateRelative(if (isRtl) -1 else +1)
+                                            tapOffset.x < w * 0.28f -> navigateRelative(if (currentIsRtl) +1 else -1)
+                                            tapOffset.x > w * 0.72f -> navigateRelative(if (currentIsRtl) -1 else +1)
                                             else -> showHud = !showHud
                                         }
                                     }
@@ -1071,6 +1101,7 @@ private fun ZoomablePageContainer(
 ) {
     var scale by remember(resetKey) { mutableFloatStateOf(1f) }
     var offset by remember(resetKey) { mutableStateOf(Offset.Zero) }
+    val currentOnTapZone by rememberUpdatedState(onTapZone)
     val isZoomed = scale > 1.02f
     val scrollModifier = if (allowVerticalScrollWhenUnzoomed && !isZoomed) {
         Modifier.verticalScroll(rememberScrollState())
@@ -1090,7 +1121,7 @@ private fun ZoomablePageContainer(
                             tapOffset.x > width * 0.72f -> TapZone.RIGHT
                             else -> TapZone.CENTER
                         }
-                        onTapZone(zone)
+                        currentOnTapZone(zone)
                     },
                     onDoubleTap = { tapOffset ->
                         if (scale > 1.2f) {
@@ -1240,6 +1271,25 @@ private fun EpubReaderView(
         toc = if (offlineToc.isNotEmpty() || isOfflineMode) offlineToc else container.apiClient.getBookChapters(chapterId)
     }
 
+    var lastFlushedEpubPage by remember(chapterId) { mutableIntStateOf(initialPage.coerceIn(0, totalPages - 1)) }
+    val latestEpubPage by rememberUpdatedState(currentPage)
+
+    DisposableEffect(chapterId) {
+        onDispose {
+            if (latestEpubPage != lastFlushedEpubPage) {
+                container.flushProgressAsync(
+                    ProgressDto(
+                        volumeId = info.volumeId,
+                        chapterId = chapterId,
+                        pageNum = latestEpubPage,
+                        seriesId = info.seriesId,
+                        libraryId = info.libraryId
+                    )
+                )
+            }
+        }
+    }
+
     LaunchedEffect(chapterId, currentPage) {
         isLoadingPage = true
         val offlineHtml = container.downloadManager.getOfflineEpubHtml(chapterId, currentPage)
@@ -1247,7 +1297,8 @@ private fun EpubReaderView(
             container.apiClient.getBookPageHtml(chapterId, currentPage)
         }.getOrElse { "<p>Erreur de chargement de la page EPUB : ${it.message}</p>" }
         isLoadingPage = false
-        container.downloadManager.updateLocalProgress(chapterId, currentPage)
+        delay(450L)
+        lastFlushedEpubPage = currentPage
         val synced = container.apiClient.saveProgress(
             ProgressDto(
                 volumeId = info.volumeId,
@@ -1261,6 +1312,7 @@ private fun EpubReaderView(
             container.invalidateDashboardCache()
             container.invalidateSeriesDetailCache(info.seriesId)
         }
+        container.downloadManager.updateLocalProgress(chapterId, currentPage, markDirty = !synced)
     }
 
     val styledHtml = remember(htmlContent, epubTheme, fontSize) {
@@ -1547,9 +1599,31 @@ private fun PdfReaderView(
         return
     }
 
-    val rendererHolder = remember(pdfFile) {
-        val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
-        Pair(pfd, PdfRenderer(pfd))
+    val rendererResult = remember(pdfFile) {
+        runCatching {
+            val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            Pair(pfd, PdfRenderer(pfd))
+        }
+    }
+    val rendererHolder = rendererResult.getOrNull()
+    if (rendererHolder == null) {
+        LaunchedEffect(pdfFile) {
+            val file = pdfFile
+            if (file != null && file.parentFile == context.cacheDir) {
+                file.delete()
+            }
+        }
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                Text(
+                    "Fichier PDF illisible ou corrompu (${rendererResult.exceptionOrNull()?.message ?: "erreur"}).",
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(onClick = onBack) { Text("Retour") }
+            }
+        }
+        return
     }
     val pdfBitmapCache = remember(pdfFile) {
         object : LruCache<Int, Bitmap>(24 * 1024) { // 24 MiB cap
@@ -1586,11 +1660,31 @@ private fun PdfReaderView(
         }
     )
 
+    var lastFlushedPage by remember(chapterId) { mutableIntStateOf(initialPage.coerceIn(0, totalPages - 1)) }
+    val latestPdfPage by rememberUpdatedState(pagerState.currentPage)
+
+    DisposableEffect(chapterId) {
+        onDispose {
+            if (latestPdfPage != lastFlushedPage) {
+                container.flushProgressAsync(
+                    ProgressDto(
+                        volumeId = info.volumeId,
+                        chapterId = chapterId,
+                        pageNum = latestPdfPage,
+                        seriesId = info.seriesId,
+                        libraryId = info.libraryId
+                    )
+                )
+            }
+        }
+    }
+
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }
             .distinctUntilChanged()
             .collectLatest { page ->
                 delay(450L)
+                lastFlushedPage = page
                 val synced = container.apiClient.saveProgress(
                     ProgressDto(
                         volumeId = info.volumeId,

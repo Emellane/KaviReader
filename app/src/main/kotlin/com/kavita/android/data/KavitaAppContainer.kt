@@ -12,6 +12,7 @@ import com.kavita.android.data.model.BookmarkDto
 import com.kavita.android.data.model.ChapterDto
 import com.kavita.android.data.model.CollectionDto
 import com.kavita.android.data.model.LibraryDto
+import com.kavita.android.data.model.ProgressDto
 import com.kavita.android.data.model.ReadingListDto
 import com.kavita.android.data.model.SeriesDto
 import com.kavita.android.data.model.SeriesMetadataDto
@@ -166,6 +167,17 @@ class KavitaAppContainer(context: Context) {
 
     fun invalidateSeriesDetailCache(seriesId: Int) = synchronized(seriesDetailCacheLock) {
         seriesDetailCache.remove(seriesId)
+    }
+
+    fun flushProgressAsync(progress: ProgressDto) {
+        appScope.launch {
+            val synced = apiClient.saveProgress(progress)
+            if (synced) {
+                invalidateDashboardCache()
+                invalidateSeriesDetailCache(progress.seriesId)
+            }
+            downloadManager.updateLocalProgress(progress.chapterId, progress.pageNum, markDirty = !synced)
+        }
     }
 
     fun storeDashboardCache(snapshot: DashboardSnapshot, expectedGeneration: Int): Boolean {

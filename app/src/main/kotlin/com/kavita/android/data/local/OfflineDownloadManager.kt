@@ -6,6 +6,7 @@ import com.kavita.android.data.model.BookChapterItemDto
 import com.kavita.android.data.model.ChapterDto
 import com.kavita.android.data.model.DownloadedChapterMeta
 import com.kavita.android.data.model.ProgressDto
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -316,6 +317,9 @@ class OfflineDownloadManager(
                         publishDownloadsLocked(updatedList)
                         _storageBytes.value = (_storageBytes.value - oldSize + newSize).coerceAtLeast(0L)
                     }
+                } catch (e: CancellationException) {
+                    dir.deleteRecursively()
+                    throw e
                 } catch (_: Exception) {
                     dir.deleteRecursively()
                 } finally {
