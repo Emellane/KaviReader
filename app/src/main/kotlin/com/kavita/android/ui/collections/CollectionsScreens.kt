@@ -25,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -57,12 +58,19 @@ fun CollectionDetailScreen(
     val session by container.sessionStore.sessionFlow.collectAsState(initial = null)
     var seriesList by remember { mutableStateOf<List<SeriesDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableStateOf(0) }
 
-    LaunchedEffect(collectionId) {
+    LaunchedEffect(collectionId, reloadKey) {
         isLoading = true
-        seriesList = runCatching {
+        errorMessage = null
+        runCatching {
             container.apiClient.getSeriesByCollection(collectionId)
-        }.getOrDefault(emptyList())
+        }.onSuccess {
+            seriesList = it
+        }.onFailure { err ->
+            errorMessage = err.message ?: "Impossible de charger cette collection."
+        }
         isLoading = false
     }
 
@@ -73,6 +81,15 @@ fun CollectionDetailScreen(
         when {
             isLoading -> Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
+            }
+            errorMessage != null -> Box(
+                Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(errorMessage!!, color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(onClick = { reloadKey += 1 }) { Text("Réessayer") }
+                }
             }
             seriesList.isEmpty() -> Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
                 Text("Aucune série dans cette collection.", color = MaterialTheme.colorScheme.onSurfaceVariant)

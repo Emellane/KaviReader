@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,7 +60,7 @@ import com.kavita.android.data.model.EpubTheme
 import com.kavita.android.data.model.ReaderMode
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     container: KavitaAppContainer,
@@ -153,7 +155,10 @@ fun SettingsScreen(
 
             // App theme
             SettingsSectionCard(title = "Thème de l'application") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         AppThemeMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = session.themeMode == mode,
@@ -198,7 +203,10 @@ fun SettingsScreen(
 
             // EPUB Settings
             SettingsSectionCard(title = "Lecteur EPUB") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         EpubTheme.entries.forEach { theme ->
                             FilterChip(
                                 selected = session.epubTheme == theme,

@@ -122,7 +122,7 @@ fun LoginScreen(
                 }
 
                 Text(
-                    text = "Kavita",
+                    text = "KaviReader",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -178,7 +178,7 @@ fun LoginScreen(
                                 IconButton(onClick = { showPassword = !showPassword }) {
                                     Icon(
                                         imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                        contentDescription = "Afficher/Masquer"
+                                        contentDescription = if (showPassword) "Masquer le mot de passe" else "Afficher le mot de passe"
                                     )
                                 }
                             },

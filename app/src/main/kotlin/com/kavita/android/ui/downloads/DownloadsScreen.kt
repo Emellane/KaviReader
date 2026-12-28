@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -28,11 +29,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -49,8 +53,12 @@ fun DownloadsTabContent(
 ) {
     val downloads by container.downloadManager.downloads.collectAsState()
     val activeProgress by container.downloadManager.activeProgress.collectAsState()
+    val activeLabels by container.downloadManager.activeLabels.collectAsState()
     val storageBytes by container.downloadManager.storageBytes.collectAsState()
     val scope = rememberCoroutineScope()
+    var confirmDeleteAll by remember { mutableStateOf(false) }
+    var pendingDeleteChapterId by remember { mutableStateOf<Int?>(null) }
+    var pendingDeleteLabel by remember { mutableStateOf("") }
 
     val storageMb = remember(storageBytes) {
         storageBytes / (1024.0 * 1024.0)
@@ -115,7 +123,7 @@ fun DownloadsTabContent(
                         )
                     }
                     if (downloads.isNotEmpty()) {
-                        IconButton(onClick = { scope.launch { container.downloadManager.deleteAll() } }) {
+                        IconButton(onClick = { confirmDeleteAll = true }) {
                             Icon(
                                 Icons.Filled.DeleteSweep,
                                 contentDescription = "Tout supprimer",
@@ -135,10 +143,13 @@ fun DownloadsTabContent(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val dlLabel = activeLabels[chapId] ?: "Chapitre #$chapId"
                         Text(
-                            text = "Téléchargement du chapitre #$chapId (${(prog * 100).toInt()}%)",
+                            text = "Téléchargement : $dlLabel (${(prog * 100).toInt()}%)",
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         LinearProgressIndicator(
                             progress = { prog },
@@ -203,7 +214,8 @@ fun DownloadsTabContent(
                         )
                     }
                     IconButton(onClick = {
-                        scope.launch { container.downloadManager.deleteChapter(item.chapterId) }
+                        pendingDeleteChapterId = item.chapterId
+                        pendingDeleteLabel = "${item.seriesName} — ${item.chapterTitle}"
                     }) {
                         Icon(
                             Icons.Filled.Delete,
@@ -214,5 +226,52 @@ fun DownloadsTabContent(
                 }
             }
         }
+    }
+
+    if (confirmDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text("Supprimer tous les téléchargements ?") },
+            text = {
+                Text(
+                    String.format(
+                        "Les %d chapitre(s) hors-ligne (%.1f Mo) seront supprimés de l'appareil.",
+                        downloads.size,
+                        storageMb
+                    )
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteAll = false }) { Text("Annuler") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteAll = false
+                    scope.launch { container.downloadManager.deleteAll() }
+                }) {
+                    Text("Tout supprimer", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
+    }
+
+    val chapterToDelete = pendingDeleteChapterId
+    if (chapterToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteChapterId = null },
+            title = { Text("Supprimer ce chapitre ?") },
+            text = { Text("« $pendingDeleteLabel » sera retiré du stockage hors-ligne.") },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteChapterId = null }) { Text("Annuler") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteChapterId = null
+                    scope.launch { container.downloadManager.deleteChapter(chapterToDelete) }
+                }) {
+                    Text("Supprimer", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
     }
 }

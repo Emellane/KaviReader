@@ -3,7 +3,7 @@ package com.kavita.android.ui.theme
 import androidx.compose.ui.graphics.Color
 
 val KavitaGreen = Color(0xFF4AC694)
-val KavitaGreenDark = Color(0xFF2B996E)
+val KavitaGreenDark = Color(0xFF1B7A54)
 val KavitaGreenContainer = Color(0xFF14382A)
 
 val DarkBackground = Color(0xFF0F1115)

@@ -55,6 +55,9 @@ class OfflineDownloadManager(
     private val _activeProgress = MutableStateFlow<Map<Int, Float>>(emptyMap())
     val activeProgress: StateFlow<Map<Int, Float>> = _activeProgress.asStateFlow()
 
+    private val _activeLabels = MutableStateFlow<Map<Int, String>>(emptyMap())
+    val activeLabels: StateFlow<Map<Int, String>> = _activeLabels.asStateFlow()
+
     init {
         refreshDownloads()
     }
@@ -255,11 +258,15 @@ class OfflineDownloadManager(
         scope.launch {
             chapterSemaphore.withPermit {
                 _activeProgress.update { it + (chapterId to 0.01f) }
+                _activeLabels.update { it + (chapterId to "$fallbackSeriesName — $fallbackChapterTitle") }
                 val dir = chapterDir(chapterId)
                 try {
                     dir.mkdirs()
                     val info = apiClient.getChapterInfo(chapterId)
                     val progress = apiClient.getProgress(chapterId)
+                    val resolvedSeries = info.seriesName.ifBlank { fallbackSeriesName }
+                    val resolvedTitle = info.chapterTitle.ifBlank { fallbackChapterTitle }
+                    _activeLabels.update { it + (chapterId to "$resolvedSeries — $resolvedTitle") }
                     val format = info.seriesFormat.takeIf { it in 0..4 } ?: fallbackFormat
                     val totalPages = info.pages.coerceAtLeast(1)
 
@@ -313,6 +320,7 @@ class OfflineDownloadManager(
                     dir.deleteRecursively()
                 } finally {
                     _activeProgress.update { it - chapterId }
+                    _activeLabels.update { it - chapterId }
                 }
             }
         }

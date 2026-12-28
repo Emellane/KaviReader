@@ -43,6 +43,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -99,6 +101,7 @@ fun SeriesDetailScreen(
     var isWantToRead by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val downloadedIds = remember(downloadedList) { downloadedList.map { it.chapterId }.toSet() }
 
@@ -165,6 +168,7 @@ fun SeriesDetailScreen(
     val isFullyRead = (series?.pages ?: 0) > 0 && (series?.pagesRead ?: 0) >= (series?.pages ?: 0)
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -214,6 +218,8 @@ fun SeriesDetailScreen(
                                     }
                                     container.invalidateDashboardCache()
                                     container.invalidateSeriesDetailCache(seriesId)
+                                }.onFailure { err ->
+                                    snackbarHostState.showSnackbar(err.message ?: "Impossible de modifier « À lire ».")
                                 }
                             }
                         }) {
@@ -234,6 +240,8 @@ fun SeriesDetailScreen(
                                     container.invalidateDashboardCache()
                                     container.invalidateSeriesDetailCache(seriesId)
                                     loadDetails(silent = true, forceRefresh = true)
+                                }.onFailure { err ->
+                                    snackbarHostState.showSnackbar(err.message ?: "Impossible de mettre à jour le statut de lecture.")
                                 }
                             }
                         }) {
