@@ -205,6 +205,12 @@ class KavitaApiClient(
         return json.decodeFromString<Res>(body)
     }
 
+    private suspend inline fun <reified Req> postExpectSuccess(path: String, payload: Req) {
+        val bodyStr = json.encodeToString(payload)
+        val (code, _) = executeWithFailoverAndRefresh(path, method = "POST", jsonBody = bodyStr)
+        if (code !in 200..299) throw IOException("Erreur HTTP $code sur $path")
+    }
+
     private suspend fun getText(path: String): String {
         val (code, body) = executeWithFailoverAndRefresh(path, method = "GET")
         if (code !in 200..299) throw IOException("Erreur HTTP $code sur $path")
@@ -273,15 +279,11 @@ class KavitaApiClient(
         getText("/api/want-to-read?seriesId=$seriesId").trim().equals("true", ignoreCase = true)
     }.getOrDefault(false)
 
-    suspend fun addWantToRead(seriesId: Int) {
-        val body = json.encodeToString(WantToReadRequest(listOf(seriesId)))
-        executeWithFailoverAndRefresh("/api/want-to-read/add-series", method = "POST", jsonBody = body)
-    }
+    suspend fun addWantToRead(seriesId: Int) =
+        postExpectSuccess("/api/want-to-read/add-series", WantToReadRequest(listOf(seriesId)))
 
-    suspend fun removeWantToRead(seriesId: Int) {
-        val body = json.encodeToString(WantToReadRequest(listOf(seriesId)))
-        executeWithFailoverAndRefresh("/api/want-to-read/remove-series", method = "POST", jsonBody = body)
-    }
+    suspend fun removeWantToRead(seriesId: Int) =
+        postExpectSuccess("/api/want-to-read/remove-series", WantToReadRequest(listOf(seriesId)))
 
     suspend fun getSeriesDetail(seriesId: Int): SeriesDto = getJson("/api/Series/$seriesId")
 
@@ -314,15 +316,11 @@ class KavitaApiClient(
         if (id != null && id > 0) id else null
     }.getOrNull()
 
-    suspend fun markSeriesRead(seriesId: Int) {
-        val bodyStr = json.encodeToString(MarkReadRequest(seriesId = seriesId))
-        executeWithFailoverAndRefresh("/api/Reader/mark-read", method = "POST", jsonBody = bodyStr)
-    }
+    suspend fun markSeriesRead(seriesId: Int) =
+        postExpectSuccess("/api/Reader/mark-read", MarkReadRequest(seriesId = seriesId))
 
-    suspend fun markSeriesUnread(seriesId: Int) {
-        val bodyStr = json.encodeToString(MarkReadRequest(seriesId = seriesId))
-        executeWithFailoverAndRefresh("/api/Reader/mark-unread", method = "POST", jsonBody = bodyStr)
-    }
+    suspend fun markSeriesUnread(seriesId: Int) =
+        postExpectSuccess("/api/Reader/mark-unread", MarkReadRequest(seriesId = seriesId))
 
     suspend fun saveProgress(progress: ProgressDto): Boolean = runCatching {
         val bodyStr = json.encodeToString(progress)
