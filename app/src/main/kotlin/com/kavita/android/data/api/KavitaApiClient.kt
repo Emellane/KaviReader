@@ -88,11 +88,9 @@ class KavitaApiClient(
     suspend fun login(
         serverUrl: String,
         username: String,
-        password: String,
-        remoteServerUrl: String? = null
+        password: String
     ): UserDto = withContext(Dispatchers.IO) {
         val base = normalizeUrl(serverUrl)
-        val cleanRemote = remoteServerUrl?.let { normalizeUrl(it) }
         val payload = json.encodeToString(LoginRequest(username = username, password = password))
         val request = runCatching {
             Request.Builder()
@@ -119,8 +117,7 @@ class KavitaApiClient(
                 token = user.token,
                 refreshToken = user.refreshToken,
                 apiKey = user.apiKey,
-                kavitaVersion = user.kavitaVersion,
-                remoteServerUrl = cleanRemote
+                kavitaVersion = user.kavitaVersion
             )
             user
         }
