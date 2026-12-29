@@ -126,8 +126,11 @@ class KavitaApiClient(
         }
     }
 
-    private suspend fun tryRefreshToken(baseUrl: String): Boolean = refreshMutex.withLock {
+    private suspend fun tryRefreshToken(baseUrl: String, failedToken: String): Boolean = refreshMutex.withLock {
         val session = sessionStore.current()
+        if (session.token.isNotBlank() && session.token != failedToken) {
+            return@withLock true
+        }
         if (session.refreshToken.isBlank() || session.token.isBlank()) return@withLock false
         return@withLock runCatching {
             val payload = json.encodeToString(
@@ -175,7 +178,7 @@ class KavitaApiClient(
                 }
 
                 httpClient.newCall(buildReq(token)).execute().use { resp ->
-                    if (resp.code == 401 && tryRefreshToken(base)) {
+                    if (resp.code == 401 && tryRefreshToken(base, token)) {
                         val refreshedToken = sessionStore.current().token
                         httpClient.newCall(buildReq(refreshedToken)).execute().use { retryResp ->
                             activeBaseUrl = base
