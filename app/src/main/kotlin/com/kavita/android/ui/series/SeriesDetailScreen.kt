@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RemoveDone
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -47,6 +48,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -101,6 +103,8 @@ fun SeriesDetailScreen(
     var isWantToRead by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteChapterId by remember { mutableStateOf<Int?>(null) }
+    var pendingDeleteChapterTitle by remember { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val downloadedIds = remember(downloadedList) { downloadedList.map { it.chapterId }.toSet() }
@@ -522,7 +526,8 @@ fun SeriesDetailScreen(
                                                 IconButton(
                                                     onClick = {
                                                         if (isDownloaded) {
-                                                            scope.launch { container.downloadManager.deleteChapter(chapter.id) }
+                                                            pendingDeleteChapterId = chapter.id
+                                                            pendingDeleteChapterTitle = chapter.displayTitle
                                                         } else {
                                                             container.downloadManager.downloadChapter(
                                                                 chapterId = chapter.id,
@@ -559,5 +564,25 @@ fun SeriesDetailScreen(
                 }
             }
         }
+    }
+
+    val chapterToDelete = pendingDeleteChapterId
+    if (chapterToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteChapterId = null },
+            title = { Text("Supprimer ce chapitre ?") },
+            text = { Text("« $pendingDeleteChapterTitle » sera retiré du stockage hors-ligne.") },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteChapterId = null }) { Text("Annuler") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteChapterId = null
+                    scope.launch { container.downloadManager.deleteChapter(chapterToDelete) }
+                }) {
+                    Text("Supprimer", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
     }
 }

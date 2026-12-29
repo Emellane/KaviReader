@@ -192,6 +192,7 @@ class KavitaAppContainer(context: Context) {
     fun clearSessionCaches() {
         sessionGeneration.incrementAndGet()
         dashboardCache = null
+        apiClient.resetActiveBaseUrl()
         synchronized(seriesDetailCacheLock) {
             seriesDetailCache.clear()
         }

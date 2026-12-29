@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -43,6 +44,7 @@ class OfflineDownloadManager(
     private val chapterSemaphore = Semaphore(2)
     private val initialized = CompletableDeferred<Unit>()
     private val chapterSizes = mutableMapOf<Int, Long>()
+    private val queuedChapterIds = ConcurrentHashMap.newKeySet<Int>()
 
     @Volatile
     private var downloadsById: Map<Int, DownloadedChapterMeta> = emptyMap()
@@ -83,14 +85,18 @@ class OfflineDownloadManager(
         if (!file.exists()) null
         else runCatching { json.decodeFromString<DownloadedChapterMeta>(file.readText()) }.getOrNull()
 
-    private fun writeMetaAtomically(file: File, meta: DownloadedChapterMeta) {
+    private fun writeTextAtomically(file: File, content: String) {
         val parent = file.parentFile?.apply { mkdirs() }
         val tmp = File(parent, "${file.name}.tmp")
-        tmp.writeText(json.encodeToString(meta))
+        tmp.writeText(content)
         if (!tmp.renameTo(file)) {
             tmp.copyTo(file, overwrite = true)
             tmp.delete()
         }
+    }
+
+    private fun writeMetaAtomically(file: File, meta: DownloadedChapterMeta) {
+        writeTextAtomically(file, json.encodeToString(meta))
     }
 
     private fun refreshDownloadsLocked() {
@@ -260,77 +266,81 @@ class OfflineDownloadManager(
         fallbackChapterTitle: String,
         fallbackFormat: Int
     ) {
-        if (_activeProgress.value.containsKey(chapterId)) return
+        if (!queuedChapterIds.add(chapterId)) return
+        _activeProgress.update { it + (chapterId to 0.0f) }
+        _activeLabels.update { it + (chapterId to "$fallbackSeriesName — $fallbackChapterTitle") }
         scope.launch {
-            chapterSemaphore.withPermit {
-                _activeProgress.update { it + (chapterId to 0.01f) }
-                _activeLabels.update { it + (chapterId to "$fallbackSeriesName — $fallbackChapterTitle") }
-                val dir = chapterDir(chapterId)
-                try {
-                    dir.mkdirs()
-                    val info = apiClient.getChapterInfo(chapterId)
-                    val progress = apiClient.getProgress(chapterId)
-                    val resolvedSeries = info.seriesName.ifBlank { fallbackSeriesName }
-                    val resolvedTitle = info.chapterTitle.ifBlank { fallbackChapterTitle }
-                    _activeLabels.update { it + (chapterId to "$resolvedSeries — $resolvedTitle") }
-                    val format = info.seriesFormat.takeIf { it in 0..4 } ?: fallbackFormat
-                    val totalPages = info.pages.coerceAtLeast(1)
+            try {
+                chapterSemaphore.withPermit {
+                    _activeProgress.update { it + (chapterId to 0.01f) }
+                    val dir = chapterDir(chapterId)
+                    try {
+                        dir.mkdirs()
+                        val info = apiClient.getChapterInfo(chapterId)
+                        val progress = apiClient.getProgress(chapterId)
+                        val resolvedSeries = info.seriesName.ifBlank { fallbackSeriesName }
+                        val resolvedTitle = info.chapterTitle.ifBlank { fallbackChapterTitle }
+                        _activeLabels.update { it + (chapterId to "$resolvedSeries — $resolvedTitle") }
+                        val format = info.seriesFormat.takeIf { it in 0..4 } ?: fallbackFormat
+                        val totalPages = info.pages.coerceAtLeast(1)
 
-                    when (format) {
-                        4 -> {
-                            // PDF
-                            _activeProgress.update { it + (chapterId to 0.25f) }
-                            apiClient.downloadPdfToFile(chapterId, File(dir, "book.pdf"))
-                            _activeProgress.update { it + (chapterId to 0.95f) }
-                        }
+                        when (format) {
+                            4 -> {
+                                // PDF
+                                _activeProgress.update { it + (chapterId to 0.25f) }
+                                apiClient.downloadPdfToFile(chapterId, File(dir, "book.pdf"))
+                                _activeProgress.update { it + (chapterId to 0.95f) }
+                            }
 
-                        3 -> {
-                            // EPUB
-                            val toc = apiClient.getBookChapters(chapterId)
-                            File(dir, "toc.json").writeText(json.encodeToString(toc))
-                            downloadPagesInParallel(chapterId, totalPages, concurrency = 3) { page ->
-                                val html = apiClient.getBookPageHtml(chapterId, page)
-                                File(dir, "page_$page.html").writeText(html)
+                            3 -> {
+                                // EPUB
+                                val toc = apiClient.getBookChapters(chapterId)
+                                writeTextAtomically(File(dir, "toc.json"), json.encodeToString(toc))
+                                downloadPagesInParallel(chapterId, totalPages, concurrency = 3) { page ->
+                                    val html = apiClient.getBookPageHtml(chapterId, page)
+                                    writeTextAtomically(File(dir, "page_$page.html"), html)
+                                }
+                            }
+
+                            else -> {
+                                // Images / Manga / CBZ / CBR
+                                downloadPagesInParallel(chapterId, totalPages, concurrency = 4) { page ->
+                                    apiClient.downloadReaderImageToFile(chapterId, page, File(dir, "page_$page.img"))
+                                }
                             }
                         }
 
-                        else -> {
-                            // Images / Manga / CBZ / CBR
-                            downloadPagesInParallel(chapterId, totalPages, concurrency = 4) { page ->
-                                apiClient.downloadReaderImageToFile(chapterId, page, File(dir, "page_$page.img"))
-                            }
+                        val meta = DownloadedChapterMeta(
+                            chapterId = chapterId,
+                            seriesId = info.seriesId,
+                            volumeId = info.volumeId,
+                            libraryId = info.libraryId,
+                            seriesName = resolvedSeries,
+                            chapterTitle = resolvedTitle,
+                            format = format,
+                            totalPages = totalPages,
+                            lastPageRead = progress.pageNum.coerceIn(0, (totalPages - 1).coerceAtLeast(0)),
+                            downloadedAt = System.currentTimeMillis()
+                        )
+                        metaMutex.withLock {
+                            writeMetaAtomically(metaFile(chapterId), meta)
+                            val newSize = directorySize(dir)
+                            val oldSize = chapterSizes.put(chapterId, newSize) ?: 0L
+                            val updatedList = _downloads.value.filterNot { it.chapterId == chapterId } + meta
+                            publishDownloadsLocked(updatedList)
+                            _storageBytes.value = (_storageBytes.value - oldSize + newSize).coerceAtLeast(0L)
                         }
+                    } catch (e: CancellationException) {
+                        dir.deleteRecursively()
+                        throw e
+                    } catch (_: Exception) {
+                        dir.deleteRecursively()
                     }
-
-                    val meta = DownloadedChapterMeta(
-                        chapterId = chapterId,
-                        seriesId = info.seriesId,
-                        volumeId = info.volumeId,
-                        libraryId = info.libraryId,
-                        seriesName = info.seriesName.ifBlank { fallbackSeriesName },
-                        chapterTitle = info.chapterTitle.ifBlank { fallbackChapterTitle },
-                        format = format,
-                        totalPages = totalPages,
-                        lastPageRead = progress.pageNum.coerceIn(0, (totalPages - 1).coerceAtLeast(0)),
-                        downloadedAt = System.currentTimeMillis()
-                    )
-                    metaMutex.withLock {
-                        writeMetaAtomically(metaFile(chapterId), meta)
-                        val newSize = directorySize(dir)
-                        val oldSize = chapterSizes.put(chapterId, newSize) ?: 0L
-                        val updatedList = _downloads.value.filterNot { it.chapterId == chapterId } + meta
-                        publishDownloadsLocked(updatedList)
-                        _storageBytes.value = (_storageBytes.value - oldSize + newSize).coerceAtLeast(0L)
-                    }
-                } catch (e: CancellationException) {
-                    dir.deleteRecursively()
-                    throw e
-                } catch (_: Exception) {
-                    dir.deleteRecursively()
-                } finally {
-                    _activeProgress.update { it - chapterId }
-                    _activeLabels.update { it - chapterId }
                 }
+            } finally {
+                queuedChapterIds.remove(chapterId)
+                _activeProgress.update { it - chapterId }
+                _activeLabels.update { it - chapterId }
             }
         }
     }

@@ -55,6 +55,10 @@ class KavitaApiClient(
     var activeBaseUrl: String = ""
         private set
 
+    fun resetActiveBaseUrl() {
+        activeBaseUrl = ""
+    }
+
     fun normalizeUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isBlank()) return ""
@@ -90,10 +94,14 @@ class KavitaApiClient(
         val base = normalizeUrl(serverUrl)
         val cleanRemote = remoteServerUrl?.let { normalizeUrl(it) }
         val payload = json.encodeToString(LoginRequest(username = username, password = password))
-        val request = Request.Builder()
-            .url("$base/api/Account/login")
-            .post(payload.toRequestBody(jsonMediaType))
-            .build()
+        val request = runCatching {
+            Request.Builder()
+                .url("$base/api/Account/login")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        }.getOrElse {
+            throw IOException("URL du serveur invalide : $base")
+        }
 
         httpClient.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
