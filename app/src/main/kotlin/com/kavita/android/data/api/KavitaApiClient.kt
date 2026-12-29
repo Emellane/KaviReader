@@ -380,15 +380,25 @@ class KavitaApiClient(
     private suspend fun downloadBinary(path: String, destFile: File): File = withContext(Dispatchers.IO) {
         val urls = candidateUrls()
         var lastErr: IOException? = null
-        val token = sessionStore.current().token
         for (base in urls) {
             try {
-                val request = Request.Builder()
+                fun buildReq(tok: String): Request = Request.Builder()
                     .url("$base$path")
-                    .header("Authorization", "Bearer $token")
+                    .header("Authorization", "Bearer $tok")
                     .get()
                     .build()
-                httpClient.newCall(request).execute().use { response: Response ->
+
+                val initialToken = sessionStore.current().token
+                val firstResponse = httpClient.newCall(buildReq(initialToken)).execute()
+                val responseToRead: Response = if (firstResponse.code == 401 && tryRefreshToken(base, initialToken)) {
+                    firstResponse.close()
+                    val refreshedToken = sessionStore.current().token
+                    httpClient.newCall(buildReq(refreshedToken)).execute()
+                } else {
+                    firstResponse
+                }
+
+                responseToRead.use { response: Response ->
                     if (!response.isSuccessful) {
                         throw IOException("Échec téléchargement (HTTP ${response.code})")
                     }
