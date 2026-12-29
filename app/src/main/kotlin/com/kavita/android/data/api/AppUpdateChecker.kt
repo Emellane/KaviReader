@@ -50,12 +50,16 @@ class AppUpdateChecker(
                     val apkUrl = release.assets
                         .firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
                         ?.browser_download_url
+                        ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                    val safeReleasePageUrl = release.html_url
+                        .takeIf { it.startsWith("https://", ignoreCase = true) }
+                        ?: "https://github.com/Emellane/KaviReader/releases/latest"
                     UpdateCheckResult.UpdateAvailable(
                         currentVersion = currentVersion,
                         latestVersion = release.tag_name.ifBlank { "v$latestClean" },
                         releaseNotes = release.body.trim().take(400),
                         apkDownloadUrl = apkUrl,
-                        releasePageUrl = release.html_url
+                        releasePageUrl = safeReleasePageUrl
                     )
                 } else {
                     UpdateCheckResult.UpToDate(currentVersion)
