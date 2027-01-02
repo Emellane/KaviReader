@@ -6,10 +6,15 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
+import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.view.WindowManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -327,26 +332,28 @@ fun ReaderScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
+        val currentError = errorMessage
+        val currentInfo = chapterInfo
         when {
             isLoading -> {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             }
 
-            errorMessage != null -> {
+            currentError != null -> {
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(errorMessage!!, color = Color.White)
+                    Text(currentError, color = Color.White)
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedButton(onClick = onBack) { Text("Retour") }
                 }
             }
 
-            chapterInfo != null -> {
-                val info = chapterInfo!!
+            currentInfo != null -> {
+                val info = currentInfo
                 key(activeChapterId) {
                     when (effectiveFormat) {
                         3 -> EpubReaderView(
@@ -1386,6 +1393,9 @@ private fun EpubReaderView(
             }
         }
 
+        val allowedBaseUri = remember(session.serverUrl) {
+            Uri.parse("${container.apiClient.effectiveBaseUrl(session.serverUrl)}/")
+        }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = { ctx ->
@@ -1395,6 +1405,29 @@ private fun EpubReaderView(
                         settings.allowContentAccess = false
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = false
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean = true
+
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val reqUri = request?.url ?: return null
+                                val scheme = reqUri.scheme?.lowercase().orEmpty()
+                                if (scheme == "data" || scheme == "about") return null
+                                val sameOrigin = reqUri.scheme.equals(allowedBaseUri.scheme, ignoreCase = true) &&
+                                    reqUri.host.equals(allowedBaseUri.host, ignoreCase = true) &&
+                                    reqUri.port == allowedBaseUri.port
+                                return if (sameOrigin) {
+                                    null
+                                } else {
+                                    WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                }
+                            }
+                        }
                         setBackgroundColor(AndroidColor.parseColor(epubTheme.bgHex))
                     }
                 },

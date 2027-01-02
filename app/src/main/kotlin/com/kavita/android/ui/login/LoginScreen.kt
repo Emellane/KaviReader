@@ -192,9 +192,10 @@ fun LoginScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        if (errorMessage != null) {
+                        val err = errorMessage
+                        if (err != null) {
                             Text(
-                                text = errorMessage!!,
+                                text = err,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error
                             )

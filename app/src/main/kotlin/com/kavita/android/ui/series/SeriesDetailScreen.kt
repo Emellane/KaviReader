@@ -189,7 +189,8 @@ fun SeriesDetailScreen(
                     }
                 },
                 actions = {
-                    if (series != null) {
+                    val activeSeries = series
+                    if (activeSeries != null) {
                         val allChapters = remember(volumes) { volumes.flatMap { it.chapters } }
                         val hasUndownloaded = allChapters.any { it.id !in downloadedIds }
                         if (allChapters.isNotEmpty()) {
@@ -197,8 +198,8 @@ fun SeriesDetailScreen(
                                 onClick = {
                                     container.downloadManager.downloadSeriesChapters(
                                         chapters = allChapters,
-                                        seriesName = series!!.name,
-                                        format = series!!.format
+                                        seriesName = activeSeries.name,
+                                        format = activeSeries.format
                                     )
                                 },
                                 enabled = hasUndownloaded
@@ -259,6 +260,8 @@ fun SeriesDetailScreen(
             )
         }
     ) { innerPadding ->
+        val currentSeries = series
+        val currentError = errorMessage
         when {
             isLoading -> {
                 Box(
@@ -269,7 +272,7 @@ fun SeriesDetailScreen(
                 ) { CircularProgressIndicator() }
             }
 
-            errorMessage != null -> {
+            currentError != null -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -278,15 +281,14 @@ fun SeriesDetailScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(errorMessage!!, color = MaterialTheme.colorScheme.error)
+                        Text(currentError, color = MaterialTheme.colorScheme.error)
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedButton(onClick = { loadDetails(silent = false, forceRefresh = true) }) { Text("Réessayer") }
                     }
                 }
             }
 
-            series != null -> {
-                val currentSeries = series!!
+            currentSeries != null -> {
                 val coverUrl = container.apiClient.seriesCoverUrl(baseUrl, apiKey, currentSeries.id)
                 val firstChapter = continueChapter ?: volumes.firstOrNull()?.chapters?.firstOrNull()
 

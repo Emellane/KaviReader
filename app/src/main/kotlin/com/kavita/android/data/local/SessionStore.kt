@@ -1,6 +1,9 @@
 package com.kavita.android.data.local
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -16,8 +19,70 @@ import com.kavita.android.data.model.ReaderMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "kavita_session")
+
+private object SessionCrypto {
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val KEY_ALIAS = "kavireader_session_key_v1"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val ENC_PREFIX = "enc:v1:"
+    private const val IV_LENGTH_BYTES = 12
+    private const val TAG_LENGTH_BITS = 128
+
+    private fun getOrCreateKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            .apply { init(spec) }
+            .generateKey()
+    }
+
+    fun encrypt(plain: String): String {
+        if (plain.isBlank()) return ""
+        if (plain.startsWith(ENC_PREFIX)) return plain
+        return runCatching {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val iv = cipher.iv
+            val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(iv.size + encrypted.size)
+            System.arraycopy(iv, 0, combined, 0, iv.size)
+            System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
+            ENC_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
+        }.getOrElse { "" }
+    }
+
+    fun decrypt(stored: String): String {
+        if (stored.isBlank()) return ""
+        // Graceful migration for legacy plaintext values stored before Keystore encryption
+        if (!stored.startsWith(ENC_PREFIX)) return stored
+        return runCatching {
+            val raw = Base64.decode(stored.removePrefix(ENC_PREFIX), Base64.NO_WRAP)
+            if (raw.size <= IV_LENGTH_BYTES) return ""
+            val iv = raw.copyOfRange(0, IV_LENGTH_BYTES)
+            val ciphertext = raw.copyOfRange(IV_LENGTH_BYTES, raw.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        }.getOrElse { "" }
+    }
+}
 
 data class SessionState(
     val serverUrl: String = "",
@@ -68,9 +133,9 @@ class SessionStore(private val context: Context) {
             serverUrl = prefs[Keys.SERVER_URL] ?: "",
             remoteServerUrl = prefs[Keys.REMOTE_SERVER_URL] ?: "",
             username = prefs[Keys.USERNAME] ?: "",
-            token = prefs[Keys.TOKEN] ?: "",
-            refreshToken = prefs[Keys.REFRESH_TOKEN] ?: "",
-            apiKey = prefs[Keys.API_KEY] ?: "",
+            token = SessionCrypto.decrypt(prefs[Keys.TOKEN] ?: ""),
+            refreshToken = SessionCrypto.decrypt(prefs[Keys.REFRESH_TOKEN] ?: ""),
+            apiKey = SessionCrypto.decrypt(prefs[Keys.API_KEY] ?: ""),
             kavitaVersion = prefs[Keys.KAVITA_VERSION] ?: "",
             themeMode = AppThemeMode.fromKey(prefs[Keys.THEME_MODE]),
             readerMode = ReaderMode.fromKey(prefs[Keys.READER_MODE]),
@@ -103,18 +168,18 @@ class SessionStore(private val context: Context) {
                 prefs[Keys.REMOTE_SERVER_URL] = remoteServerUrl.trim().trimEnd('/')
             }
             prefs[Keys.USERNAME] = username
-            prefs[Keys.TOKEN] = token
-            prefs[Keys.REFRESH_TOKEN] = refreshToken
-            prefs[Keys.API_KEY] = apiKey
+            prefs[Keys.TOKEN] = SessionCrypto.encrypt(token)
+            prefs[Keys.REFRESH_TOKEN] = SessionCrypto.encrypt(refreshToken)
+            prefs[Keys.API_KEY] = SessionCrypto.encrypt(apiKey)
             prefs[Keys.KAVITA_VERSION] = kavitaVersion
         }
     }
 
     suspend fun updateTokens(token: String, refreshToken: String) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.TOKEN] = token
+            prefs[Keys.TOKEN] = SessionCrypto.encrypt(token)
             if (refreshToken.isNotBlank()) {
-                prefs[Keys.REFRESH_TOKEN] = refreshToken
+                prefs[Keys.REFRESH_TOKEN] = SessionCrypto.encrypt(refreshToken)
             }
         }
     }

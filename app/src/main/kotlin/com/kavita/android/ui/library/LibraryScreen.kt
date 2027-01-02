@@ -240,7 +240,7 @@ fun LibraryScreen(
                 errorMessage != null -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(errorMessage!!, color = MaterialTheme.colorScheme.error)
+                            Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
                             Spacer(modifier = Modifier.height(10.dp))
                             OutlinedButton(onClick = { loadSeries() }) { Text("Réessayer") }
                         }

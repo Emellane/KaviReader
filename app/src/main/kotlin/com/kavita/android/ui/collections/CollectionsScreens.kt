@@ -87,7 +87,7 @@ fun CollectionDetailScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(errorMessage!!, color = MaterialTheme.colorScheme.error)
+                    Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
                     OutlinedButton(onClick = { reloadKey += 1 }) { Text("Réessayer") }
                 }
             }
